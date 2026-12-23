@@ -245,6 +245,27 @@ private fun AstraScreen(activity: MainActivity) {
                 }
 
                 AstraPanelCard(title = "CHAT", subtitle = "Talk to your local model") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 240.dp, max = 380.dp)
+                            .background(Color(0xFF0B1421), RoundedCornerShape(14.dp))
+                            .border(1.dp, Color(0xFF263B52), RoundedCornerShape(14.dp))
+                            .padding(16.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("ASTRA RESPONSE", color = AstraCyan, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        if (answer.isBlank()) {
+                            Text(
+                                "Astra's replies will appear here.",
+                                color = AstraMuted,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        } else {
+                            Text(answer, color = AstraText, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
                     OutlinedTextField(
                         value = prompt,
                         onValueChange = { prompt = it },
@@ -287,19 +308,6 @@ private fun AstraScreen(activity: MainActivity) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                             Text("Astra is working…", color = AstraCyan, style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    if (answer.isNotBlank()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(Color(0xFF0B1421), RoundedCornerShape(12.dp))
-                                .border(1.dp, Color(0xFF263B52), RoundedCornerShape(12.dp))
-                                .padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text("ASTRA RESPONSE", color = AstraCyan, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                            Text(answer, color = AstraText, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
