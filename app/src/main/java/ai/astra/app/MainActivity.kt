@@ -138,7 +138,10 @@ private fun AstraScreen(activity: MainActivity) {
                         checked = obliterated,
                         onCheckedChange = {
                             obliterated = it
-                            status = "Selected $filename"
+                            modelReady = false
+                            modelLoaded = false
+                            answer = ""
+                            status = if (it) "Selected obliterated Qwen. Download and load it to continue." else "Selected standard Qwen. Download and load it to continue."
                         }
                     )
                 }
@@ -231,7 +234,8 @@ private fun AstraScreen(activity: MainActivity) {
                             activity.lifecycleScope.launch(Dispatchers.IO) {
                                 val ok = runCatching { NativeLlama.load(modelFile.absolutePath) }.getOrDefault(false)
                                 withContext(Dispatchers.Main) {
-                                    status = if (ok) "Model loaded." else "Model load failed; check the download, storage, and available RAM."
+                                    modelLoaded = ok
+                                    status = if (ok) "Model loaded. Ready to chat." else "Model load failed; check the download, storage, and available RAM."
                                     busy = false
                                 }
                             }
