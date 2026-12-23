@@ -38,6 +38,9 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -348,17 +351,16 @@ private fun AstraScreen(activity: MainActivity) {
                             activity.lifecycleScope.launch(Dispatchers.IO) {
                                 val result = runCatching {
                                     if (chosenProvider == "On-device Qwen") {
-                                        NativeLlama.generate(
-                                            (if (reasoning) "Think carefully and reason step by step.\\n" else "") + currentPrompt,
-                                            768
+                                        generateLocalWithTimeout(
+                                            (if (reasoning) "Think carefully and reason step by step.\\n" else "") + currentPrompt
                                         )
                                     } else {
                                         OnlineAiClient.reply(chosenProvider, chosenKey, currentPrompt, reasoning)
                                     }
-                                }.getOrElse { "Connection error: ${it.message ?: "unknown error"}" }
+                                }.getOrElse { "Astra error: " + (it.message ?: it.javaClass.simpleName) }
                                 withContext(Dispatchers.Main) {
                                     answer = result
-                                    status = if (result.startsWith("Connection error:")) "Could not get a reply from $chosenProvider." else "Reply received from $chosenProvider."
+                                    status = if (result.startsWith("Astra error:") || result.startsWith("Connection error:")) "Could not get a reply from $chosenProvider. See the response panel for details." else "Reply received from $chosenProvider."
                                     busy = false
                                 }
                             }
@@ -501,6 +503,19 @@ private fun isValidGguf(file: File): Boolean {
                 magic[3] == 'F'.code.toByte()
         }
     }.getOrDefault(false)
+}
+
+private fun generateLocalWithTimeout(prompt: String): String {
+    val task = FutureTask<String> { NativeLlama.generate(prompt, 192) }
+    Thread(task, "AstraLocalInference").apply { isDaemon = true }.start()
+    val result = try {
+        task.get(120, TimeUnit.SECONDS)
+    } catch (e: TimeoutException) {
+        task.cancel(true)
+        throw IllegalStateException("Local Qwen took longer than 2 minutes and did not return. Try reloading the model or using a shorter message.")
+    }
+    if (result.isBlank()) throw IllegalStateException("Local Qwen returned an empty response. Reload the model and try again.")
+    return result
 }
 
 private object OnlineAiClient {
