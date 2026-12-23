@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +69,8 @@ private fun AstraScreen(activity: MainActivity) {
     var busy by remember { mutableStateOf(false) }
     var modelReady by remember { mutableStateOf(false) }
     var modelLoaded by remember { mutableStateOf(false) }
+    var selectedOnlineAi by remember { mutableStateOf("On-device Qwen") }
+    var aiMenuExpanded by remember { mutableStateOf(false) }
 
     val filename = if (obliterated) "Qwen3.5-9B-OBLITERATED.Q4_K_M.gguf" else "Qwen3.5-9B-Q4_K_M.gguf"
     val url = if (obliterated) {
@@ -259,7 +263,37 @@ private fun AstraScreen(activity: MainActivity) {
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("ASTRA RESPONSE", color = AstraCyan, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("ASTRA RESPONSE", color = AstraCyan, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            Box {
+                                TextButton(
+                                    onClick = { aiMenuExpanded = true },
+                                    contentPadding = PaddingValues(horizontal = 7.dp, vertical = 2.dp)
+                                ) {
+                                    Text(selectedOnlineAi, color = AstraCyan, style = MaterialTheme.typography.labelSmall)
+                                    Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose AI", tint = AstraCyan)
+                                }
+                                DropdownMenu(
+                                    expanded = aiMenuExpanded,
+                                    onDismissRequest = { aiMenuExpanded = false }
+                                ) {
+                                    listOf("On-device Qwen", "DeepSeek", "Qwen Chat", "Gemini", "Claude", "Kimi").forEach { aiName ->
+                                        DropdownMenuItem(
+                                            text = { Text(aiName) },
+                                            onClick = {
+                                                selectedOnlineAi = aiName
+                                                aiMenuExpanded = false
+                                                status = if (aiName == "On-device Qwen") "Selected local Qwen model." else "$aiName selected. Website access is free where offered; direct in-app replies need an official free API or supported sign-in integration."
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         if (answer.isBlank()) {
                             Text(
                                 "Astra's replies will appear here.",
