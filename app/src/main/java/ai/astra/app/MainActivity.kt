@@ -317,29 +317,9 @@ private fun AstraScreen(activity: MainActivity) {
                 }
 
                 AstraPanelCard(title = "ONLINE MODELS", subtitle = "Cloud provider connections") {
-                    Text("Claude Sonnet 5.6", color = AstraText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Claude  ·  GPT  ·  Gemini 3.1 Pro", color = AstraText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Free access is available through Claude.ai. This opens Claude outside Astra; Anthropic API access is paid and is not included.",
-                        color = AstraMuted,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Button(
-                        onClick = {
-                            runCatching {
-                                activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("https://claude.ai/new")))
-                            }.onFailure {
-                                status = "Could not open Claude. Check that a browser is installed."
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(13.dp)
-                    ) {
-                        Text("Open Claude Sonnet 5.6 (Free)", modifier = Modifier.padding(vertical = 3.dp), fontWeight = FontWeight.Bold)
-                    }
-                    HorizontalDivider(color = Color(0xFF26364B))
-                    Text("GPT  ·  Gemini 3.1 Pro", color = AstraText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Other cloud providers are not connected in this build.",
+                        "These providers are not connected in this build. Secure provider access will be needed before they can respond.",
                         color = AstraMuted,
                         style = MaterialTheme.typography.bodySmall
                     )
