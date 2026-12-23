@@ -169,6 +169,7 @@ private fun AstraScreen(activity: MainActivity) {
                             modelLoaded = false
                             status = "Starting model download…"
                             modelFile.parentFile?.mkdirs()
+                            if (modelFile.exists()) modelFile.delete()
                             activity.lifecycleScope.launch {
                                 try {
                                     val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
