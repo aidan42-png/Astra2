@@ -508,7 +508,7 @@ private object OnlineAiClient {
         require(apiKey.isNotBlank()) { "Add and save the $provider API key in Connect / manage online AIs." }
         val message = (if (reasoning) "Please reason carefully before answering.\\n\\n" else "") + prompt
         return when (provider) {
-            "DeepSeek" -> requestOpenAi("https://api.deepseek.com/chat/completions", "deepseek-chat", apiKey, message)
+            "DeepSeek" -> requestOpenAi("https://api.deepseek.com/chat/completions", "deepseek-flash", apiKey, message)
             "Qwen Chat" -> requestOpenAi("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions", "qwen-plus", apiKey, message)
             "Kimi" -> requestOpenAi("https://api.moonshot.ai/v1/chat/completions", "kimi-k2.5", apiKey, message)
             "Gemini" -> requestGemini(apiKey, message)
@@ -521,7 +521,7 @@ private object OnlineAiClient {
         val body = JSONObject().put("model", model)
             .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
             .put("stream", false)
-        return post(endpoint, key, body, mapOf("Content-Type" to "application/json"))
+        return post(endpoint, key, body, mapOf("Content-Type" to "application/json", "Authorization" to "Bearer $key"))
             .getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
             .ifBlank { error("The provider returned an empty response.") }
     }
@@ -557,7 +557,6 @@ private object OnlineAiClient {
             connectTimeout = 20000
             readTimeout = 90000
             doOutput = true
-            setRequestProperty("Authorization", "Bearer $key")
             headers.forEach { (name, value) -> setRequestProperty(name, value) }
         }
         try {
