@@ -3,6 +3,7 @@
 #include <vector>
 #include <cstring>
 #include <algorithm>
+#include <thread>
 #include "llama.h"
 
 static llama_model* model = nullptr;
@@ -110,7 +111,7 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
     llama_sampler* sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
-    const int limit = std::min(static_cast<int>(maxTokens), 512);
+    const int limit = std::max(0, std::min({static_cast<int>(maxTokens), 512, 1024 - n}));
     for (int i = 0; i < limit; ++i) {
         llama_token token = llama_sampler_sample(sampler, ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
