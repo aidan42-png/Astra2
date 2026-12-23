@@ -348,6 +348,8 @@ private fun AstraScreen(activity: MainActivity) {
                             val currentPrompt = prompt
                             val chosenProvider = selectedOnlineAi
                             val chosenKey = apiKeys[chosenProvider].orEmpty()
+                            status = if (chosenProvider == "On-device Qwen") "Running Qwen locally. The first reply may take several minutes…" else "Contacting $chosenProvider…"
+                            answer = ""
                             activity.lifecycleScope.launch(Dispatchers.IO) {
                                 val result = runCatching {
                                     if (chosenProvider == "On-device Qwen") {
@@ -360,7 +362,8 @@ private fun AstraScreen(activity: MainActivity) {
                                 }.getOrElse { "Astra error: " + (it.message ?: it.javaClass.simpleName) }
                                 withContext(Dispatchers.Main) {
                                     answer = result
-                                    status = if (result.startsWith("Astra error:") || result.startsWith("Connection error:")) "Could not get a reply from $chosenProvider. See the response panel for details." else "Reply received from $chosenProvider."
+                                    val failed = result.startsWith("Astra error:") || result.startsWith("Connection error:") || result.startsWith("Could not ") || result.startsWith("Load a model first.") || result.startsWith("That message is too long") || result.startsWith("Prompt evaluation failed")
+                                    status = if (failed) "Could not get a reply from $chosenProvider. See the response panel for details." else "Reply received from $chosenProvider."
                                     busy = false
                                 }
                             }
@@ -509,10 +512,10 @@ private fun generateLocalWithTimeout(prompt: String): String {
     val task = FutureTask<String> { NativeLlama.generate(prompt, 192) }
     Thread(task, "AstraLocalInference").apply { isDaemon = true }.start()
     val result = try {
-        task.get(120, TimeUnit.SECONDS)
+        task.get(300, TimeUnit.SECONDS)
     } catch (e: TimeoutException) {
         task.cancel(true)
-        throw IllegalStateException("Local Qwen took longer than 2 minutes and did not return. Try reloading the model or using a shorter message.")
+        throw IllegalStateException("Local Qwen took longer than 5 minutes and did not return. Try reloading the model or using a shorter message.")
     }
     if (result.isBlank()) throw IllegalStateException("Local Qwen returned an empty response. Reload the model and try again.")
     return result
