@@ -30,6 +30,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 private val AstraBackground = Color(0xFF070B14)
 private val AstraPanel = Color(0xFF101827)
@@ -71,6 +83,13 @@ private fun AstraScreen(activity: MainActivity) {
     var modelLoaded by remember { mutableStateOf(false) }
     var selectedOnlineAi by remember { mutableStateOf("On-device Qwen") }
     var aiMenuExpanded by remember { mutableStateOf(false) }
+    var showConnectionSettings by remember { mutableStateOf(false) }
+    val providerNames = listOf("DeepSeek", "Qwen Chat", "Gemini", "Claude", "Kimi")
+    val apiKeys = remember {
+        mutableStateMapOf<String, String>().apply {
+            providerNames.forEach { put(it, SecureApiKeys.get(activity, it)) }
+        }
+    }
 
     val filename = if (obliterated) "Qwen3.5-9B-OBLITERATED.Q4_K_M.gguf" else "Qwen3.5-9B-Q4_K_M.gguf"
     val url = if (obliterated) {
@@ -252,7 +271,7 @@ private fun AstraScreen(activity: MainActivity) {
                     }
                 }
 
-                AstraPanelCard(title = "CHAT", subtitle = "Talk to your local model") {
+                AstraPanelCard(title = "CHAT", subtitle = "Choose a local or connected online AI") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -320,19 +339,26 @@ private fun AstraScreen(activity: MainActivity) {
                         )
                     )
                     Button(
-                        enabled = !busy && modelLoaded && prompt.isNotBlank(),
+                        enabled = !busy && prompt.isNotBlank() && (selectedOnlineAi == "On-device Qwen" && modelLoaded || selectedOnlineAi != "On-device Qwen" && !apiKeys[selectedOnlineAi].isNullOrBlank()),
                         onClick = {
                             busy = true
                             val currentPrompt = prompt
+                            val chosenProvider = selectedOnlineAi
+                            val chosenKey = apiKeys[chosenProvider].orEmpty()
                             activity.lifecycleScope.launch(Dispatchers.IO) {
                                 val result = runCatching {
-                                    NativeLlama.generate(
-                                        (if (reasoning) "Think carefully and reason step by step.\n" else "") + currentPrompt,
-                                        768
-                                    )
-                                }.getOrElse { "Inference error: ${it.message ?: "unknown error"}" }
+                                    if (chosenProvider == "On-device Qwen") {
+                                        NativeLlama.generate(
+                                            (if (reasoning) "Think carefully and reason step by step.\\n" else "") + currentPrompt,
+                                            768
+                                        )
+                                    } else {
+                                        OnlineAiClient.reply(chosenProvider, chosenKey, currentPrompt, reasoning)
+                                    }
+                                }.getOrElse { "Connection error: ${it.message ?: "unknown error"}" }
                                 withContext(Dispatchers.Main) {
                                     answer = result
+                                    status = if (result.startsWith("Connection error:")) "Could not get a reply from $chosenProvider." else "Reply received from $chosenProvider."
                                     busy = false
                                 }
                             }
@@ -350,13 +376,52 @@ private fun AstraScreen(activity: MainActivity) {
                     }
                 }
 
-                AstraPanelCard(title = "ONLINE MODELS", subtitle = "Cloud provider connections") {
-                    Text("Claude  ·  GPT  ·  Gemini 3.1 Pro", color = AstraText, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                AstraPanelCard(title = "ONLINE MODELS", subtitle = "Connect provider accounts with your own API keys") {
                     Text(
-                        "These providers are not connected in this build. Secure provider access will be needed before they can respond.",
+                        "Add a provider key below to let Astra send your message to that AI and show its reply above. Provider API usage may be paid; Astra does not provide or pay for these keys.",
                         color = AstraMuted,
                         style = MaterialTheme.typography.bodySmall
                     )
+                    OutlinedButton(
+                        onClick = { showConnectionSettings = !showConnectionSettings },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(if (showConnectionSettings) "Hide provider connections" else "Connect / manage online AIs")
+                    }
+                    if (showConnectionSettings) {
+                        providerNames.forEach { provider ->
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                OutlinedTextField(
+                                    value = apiKeys[provider].orEmpty(),
+                                    onValueChange = { apiKeys[provider] = it },
+                                    label = { Text("$provider API key") },
+                                    placeholder = { Text("Paste your $provider key") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            SecureApiKeys.save(activity, provider, apiKeys[provider].orEmpty())
+                                            status = if (apiKeys[provider].orEmpty().isBlank()) "$provider key cleared." else "$provider key saved securely on this device."
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Save key") }
+                                    OutlinedButton(
+                                        onClick = {
+                                            apiKeys[provider] = ""
+                                            SecureApiKeys.save(activity, provider, "")
+                                            status = "$provider key removed from this device."
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Remove") }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Row(
@@ -436,4 +501,116 @@ private fun isValidGguf(file: File): Boolean {
                 magic[3] == 'F'.code.toByte()
         }
     }.getOrDefault(false)
+}
+
+private object OnlineAiClient {
+    fun reply(provider: String, apiKey: String, prompt: String, reasoning: Boolean): String {
+        require(apiKey.isNotBlank()) { "Add and save the $provider API key in Connect / manage online AIs." }
+        val message = (if (reasoning) "Please reason carefully before answering.\\n\\n" else "") + prompt
+        return when (provider) {
+            "DeepSeek" -> requestOpenAi("https://api.deepseek.com/chat/completions", "deepseek-chat", apiKey, message)
+            "Qwen Chat" -> requestOpenAi("https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions", "qwen-plus", apiKey, message)
+            "Kimi" -> requestOpenAi("https://api.moonshot.ai/v1/chat/completions", "kimi-k2.5", apiKey, message)
+            "Gemini" -> requestGemini(apiKey, message)
+            "Claude" -> requestClaude(apiKey, message)
+            else -> error("Unsupported provider: $provider")
+        }
+    }
+
+    private fun requestOpenAi(endpoint: String, model: String, key: String, prompt: String): String {
+        val body = JSONObject().put("model", model)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+            .put("stream", false)
+        return post(endpoint, key, body, mapOf("Content-Type" to "application/json"))
+            .getJSONArray("choices").getJSONObject(0).getJSONObject("message").optString("content")
+            .ifBlank { error("The provider returned an empty response.") }
+    }
+
+    private fun requestGemini(key: String, prompt: String): String {
+        val body = JSONObject().put("contents", JSONArray().put(
+            JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+        ))
+        val json = post(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            key, body, mapOf("Content-Type" to "application/json", "x-goog-api-key" to key)
+        )
+        val parts = json.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+        return (0 until parts.length()).joinToString("\\n") { parts.getJSONObject(it).optString("text") }
+            .ifBlank { error("Gemini returned an empty response.") }
+    }
+
+    private fun requestClaude(key: String, prompt: String): String {
+        val body = JSONObject().put("model", "claude-sonnet-4-5").put("max_tokens", 1024)
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
+        val json = post(
+            "https://api.anthropic.com/v1/messages", key, body,
+            mapOf("Content-Type" to "application/json", "anthropic-version" to "2023-06-01", "x-api-key" to key)
+        )
+        val blocks = json.optJSONArray("content") ?: JSONArray()
+        return (0 until blocks.length()).mapNotNull { blocks.optJSONObject(it)?.optString("text") }
+            .filter { it.isNotBlank() }.joinToString("\\n").ifBlank { error("Claude returned an empty response.") }
+    }
+
+    private fun post(endpoint: String, key: String, body: JSONObject, headers: Map<String, String>): JSONObject {
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20000
+            readTimeout = 90000
+            doOutput = true
+            setRequestProperty("Authorization", "Bearer $key")
+            headers.forEach { (name, value) -> setRequestProperty(name, value) }
+        }
+        try {
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val response = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val detail = runCatching { JSONObject(response).optJSONObject("error")?.optString("message") }.getOrNull()
+                error("HTTP $code: ${detail?.takeIf { it.isNotBlank() } ?: response.take(300).ifBlank { "Provider request failed." }}")
+            }
+            return JSONObject(response)
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
+
+private object SecureApiKeys {
+    private const val PREFS = "astra_secure_keys"
+    private const val ALIAS = "AstraProviderKeyEncryption"
+
+    fun save(context: Context, provider: String, value: String) {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (value.isBlank()) {
+            prefs.edit().remove(provider).apply()
+            return
+        }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        prefs.edit().putString(provider, Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)).apply()
+    }
+
+    fun get(context: Context, provider: String): String {
+        val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(provider, null) ?: return ""
+        return runCatching {
+            val packed = Base64.decode(stored, Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, packed.copyOfRange(0, 12)))
+            String(cipher.doFinal(packed.copyOfRange(12, packed.size)), Charsets.UTF_8)
+        }.getOrDefault("")
+    }
+
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(KeyGenParameterSpec.Builder(
+            ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        ).setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setRandomizedEncryptionRequired(true).build())
+        return generator.generateKey()
+    }
 }
