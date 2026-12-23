@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -64,6 +65,8 @@ private fun AstraScreen(activity: MainActivity) {
     var prompt by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var modelReady by remember { mutableStateOf(false) }
+    var modelLoaded by remember { mutableStateOf(false) }
 
     val filename = if (obliterated) "Qwen3.5-9B-OBLITERATED.Q4_K_M.gguf" else "Qwen3.5-9B-Q4_K_M.gguf"
     val url = if (obliterated) {
@@ -72,6 +75,10 @@ private fun AstraScreen(activity: MainActivity) {
         "https://huggingface.co/SoAIHQ/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf"
     }
     val modelFile = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "models/$filename")
+    LaunchedEffect(modelFile.absolutePath) {
+        modelReady = isValidGguf(modelFile)
+        modelLoaded = false
+    }
 
     MaterialTheme(colorScheme = AstraColors) {
         Box(
@@ -158,16 +165,57 @@ private fun AstraScreen(activity: MainActivity) {
                     Button(
                         onClick = {
                             busy = true
-                            status = "Download queued"
-                            val dir = modelFile.parentFile!!
-                            dir.mkdirs()
-                            val request = DownloadManager.Request(Uri.parse(url))
-                                .setTitle("Astra Qwen model")
-                                .setDescription("Downloading $filename")
-                                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                                .setDestinationUri(Uri.fromFile(modelFile))
-                            (activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(request)
-                            busy = false
+                            modelReady = false
+                            modelLoaded = false
+                            status = "Starting model download…"
+                            modelFile.parentFile?.mkdirs()
+                            activity.lifecycleScope.launch {
+                                try {
+                                    val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                                    val request = DownloadManager.Request(Uri.parse(url))
+                                        .setTitle("Astra Qwen model")
+                                        .setDescription("Downloading $filename (large file)")
+                                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                                        .setAllowedOverMetered(true)
+                                        .setAllowedOverRoaming(false)
+                                        .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, "models/$filename")
+                                    val id = manager.enqueue(request)
+                                    var finished = false
+                                    while (!finished) {
+                                        val result = withContext(Dispatchers.IO) {
+                                            manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
+                                                if (!cursor.moveToFirst()) null else {
+                                                    val state = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                                                    val downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                                                    val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                                                    val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                                                    Triple(state, if (total > 0) (downloaded * 100 / total).toInt() else -1, reason)
+                                                }
+                                            }
+                                        }
+                                        when (result?.first) {
+                                            DownloadManager.STATUS_SUCCESSFUL -> {
+                                                modelReady = isValidGguf(modelFile)
+                                                status = if (modelReady) "Download verified. You can load the model." else "Download finished, but the file is incomplete or invalid. Please download again."
+                                                finished = true
+                                            }
+                                            DownloadManager.STATUS_FAILED -> {
+                                                status = "Download failed (code ${result.third}). Check your connection and try again."
+                                                finished = true
+                                            }
+                                            DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED -> {
+                                                status = if (result.second >= 0) "Downloading model… ${result.second}%" else "Downloading model…"
+                                            }
+                                            else -> status = "Waiting for download…"
+                                        }
+                                        if (!finished) delay(1000)
+                                    }
+                                } catch (e: Exception) {
+                                    status = "Download error: ${e.message ?: "unknown error"}"
+                                } finally {
+                                    busy = false
+                                }
+                            }
                         },
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth(),
@@ -187,7 +235,7 @@ private fun AstraScreen(activity: MainActivity) {
                                 }
                             }
                         },
-                        enabled = modelFile.exists() && !busy,
+                        enabled = modelReady && !busy,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(13.dp)
                     ) {
@@ -212,7 +260,7 @@ private fun AstraScreen(activity: MainActivity) {
                         )
                     )
                     Button(
-                        enabled = !busy && prompt.isNotBlank(),
+                        enabled = !busy && modelLoaded && prompt.isNotBlank(),
                         onClick = {
                             busy = true
                             val currentPrompt = prompt
@@ -326,4 +374,19 @@ private fun SettingLine(
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
+}
+
+
+private fun isValidGguf(file: File): Boolean {
+    if (!file.isFile || file.length() < 1_000_000_000L) return false
+    return runCatching {
+        file.inputStream().use { input ->
+            val magic = ByteArray(4)
+            input.read(magic) == 4 &&
+                magic[0] == 'G'.code.toByte() &&
+                magic[1] == 'G'.code.toByte() &&
+                magic[2] == 'U'.code.toByte() &&
+                magic[3] == 'F'.code.toByte()
+        }
+    }.getOrDefault(false)
 }
