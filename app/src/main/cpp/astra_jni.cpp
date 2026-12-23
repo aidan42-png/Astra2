@@ -77,16 +77,17 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
 
     const char* p = env->GetStringUTFChars(prompt, nullptr);
     if (!p) return env->NewStringUTF("Could not read the message.");
-    const llama_vocab* vocab = llama_model_get_vocab(model);
-    const int promptBytes = static_cast<int>(strlen(p));
-    int needed = llama_tokenize(vocab, p, promptBytes, nullptr, 0, true, true);
-    if (needed >= 0) {
-        env->ReleaseStringUTFChars(prompt, p);
-        return env->NewStringUTF("Could not tokenize prompt.");
-    }
-    std::vector<llama_token> toks(static_cast<size_t>(-needed));
-    int n = llama_tokenize(vocab, p, promptBytes, toks.data(), static_cast<int>(toks.size()), true, true);
+    // Qwen instruct models expect a chat-formatted turn, not raw plain text.
+    const std::string chatPrompt =
+        "<|im_start|>user\\n" + std::string(p) +
+        "<|im_end|>\\n<|im_start|>assistant\\n";
     env->ReleaseStringUTFChars(prompt, p);
+    const llama_vocab* vocab = llama_model_get_vocab(model);
+    const int promptBytes = static_cast<int>(chatPrompt.size());
+    int needed = llama_tokenize(vocab, chatPrompt.c_str(), promptBytes, nullptr, 0, true, true);
+    if (needed >= 0) return env->NewStringUTF("Could not tokenize the Qwen chat prompt.");
+    std::vector<llama_token> toks(static_cast<size_t>(-needed));
+    int n = llama_tokenize(vocab, chatPrompt.c_str(), promptBytes, toks.data(), static_cast<int>(toks.size()), true, true);
     if (n <= 0) return env->NewStringUTF("Could not tokenize prompt.");
     if (n > 1024) return env->NewStringUTF("That message is too long for the current 1K context. Please shorten it.");
 
