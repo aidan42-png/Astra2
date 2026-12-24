@@ -39,7 +39,7 @@ static jstring toJavaString(JNIEnv* env, const std::string& input) {
     return env->NewString(utf16.data(), static_cast<jsize>(utf16.size()));
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
+extern "C" JNIEXPORT jstring JNICALL
 Java_ai_astra_app_NativeLlama_load(JNIEnv* env, jobject, jstring path) {
     if (!path) return toJavaString(env, "ASTRA_LOAD_ERROR: Model path was empty.");
     const char* p = env->GetStringUTFChars(path, nullptr);
