@@ -71,25 +71,46 @@ Java_ai_astra_app_NativeLlama_load(JNIEnv* env, jobject, jstring path) {
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jint maxTokens) {
+Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jint maxTokens, jobject callback) {
     if (!ctx || !model) return env->NewStringUTF("Load a model first.");
     if (!prompt) return env->NewStringUTF("Enter a message first.");
 
     const char* p = env->GetStringUTFChars(prompt, nullptr);
     if (!p) return env->NewStringUTF("Could not read the message.");
-    // Qwen instruct models expect a chat-formatted turn, not raw plain text.
-    const std::string chatPrompt =
-        "<|im_start|>user\n" + std::string(p) +
-        "<|im_end|>\n<|im_start|>assistant\n";
+
+    // Format with the exact chat template embedded in this GGUF model.
+    llama_chat_message message = {"user", p};
+    const char* chatTemplate = llama_model_chat_template(model, nullptr);
+    if (!chatTemplate || !*chatTemplate) chatTemplate = "chatml";
+    std::vector<char> formatted(std::max<size_t>(4096, std::strlen(p) * 4 + 1024));
+    int32_t formattedBytes = llama_chat_apply_template(
+        chatTemplate, &message, 1, true, formatted.data(), static_cast<int32_t>(formatted.size()));
+    if (formattedBytes < 0) {
+        env->ReleaseStringUTFChars(prompt, p);
+        return env->NewStringUTF("This model's embedded chat template is not supported by this llama.cpp build.");
+    }
+    if (static_cast<size_t>(formattedBytes) >= formatted.size()) {
+        formatted.resize(static_cast<size_t>(formattedBytes) + 1);
+        formattedBytes = llama_chat_apply_template(
+            chatTemplate, &message, 1, true, formatted.data(), static_cast<int32_t>(formatted.size()));
+    }
     env->ReleaseStringUTFChars(prompt, p);
+    if (formattedBytes <= 0 || static_cast<size_t>(formattedBytes) >= formatted.size()) {
+        return env->NewStringUTF("Could not format the model's chat prompt.");
+    }
+
+    const std::string chatPrompt(formatted.data(), static_cast<size_t>(formattedBytes));
     const llama_vocab* vocab = llama_model_get_vocab(model);
     const int promptBytes = static_cast<int>(chatPrompt.size());
     int needed = llama_tokenize(vocab, chatPrompt.c_str(), promptBytes, nullptr, 0, true, true);
-    if (needed >= 0) return env->NewStringUTF("Could not tokenize the Qwen chat prompt.");
+    if (needed >= 0) return env->NewStringUTF("Could not tokenize the model chat prompt.");
     std::vector<llama_token> toks(static_cast<size_t>(-needed));
     int n = llama_tokenize(vocab, chatPrompt.c_str(), promptBytes, toks.data(), static_cast<int>(toks.size()), true, true);
     if (n <= 0) return env->NewStringUTF("Could not tokenize prompt.");
-    if (n > 1024) return env->NewStringUTF("That message is too long for the current 1K context. Please shorten it.");
+    const uint32_t contextSize = llama_n_ctx(ctx);
+    if (static_cast<uint32_t>(n) >= contextSize) {
+        return env->NewStringUTF("That message is too long for the available model context.");
+    }
 
     llama_memory_clear(llama_get_memory(ctx), true);
     llama_batch batch = llama_batch_init(n, 0, 1);
@@ -103,20 +124,33 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
     batch.n_tokens = n;
     if (llama_decode(ctx, batch) != 0) {
         llama_batch_free(batch);
-        return env->NewStringUTF("Prompt evaluation failed. Try a shorter message or reload the model.");
+        return env->NewStringUTF("Prompt evaluation failed. The model could not process this message.");
     }
 
+    jclass callbackClass = callback ? env->GetObjectClass(callback) : nullptr;
+    jmethodID onToken = callbackClass ? env->GetMethodID(callbackClass, "onToken", "(Ljava/lang/String;)V") : nullptr;
     std::string out;
     llama_sampler* sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
-    const int limit = std::max(0, std::min({static_cast<int>(maxTokens), 512, 1024 - n}));
+    const int limit = std::max(0, std::min({static_cast<int>(maxTokens), 512, static_cast<int>(contextSize) - n}));
     for (int i = 0; i < limit; ++i) {
         llama_token token = llama_sampler_sample(sampler, ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
         char piece[512];
         int len = llama_token_to_piece(vocab, token, piece, sizeof(piece), 0, true);
         if (len > 0) out.append(piece, static_cast<size_t>(len));
+
+        // Publish cumulative text periodically so the response panel updates during generation.
+        if (onToken && (i % 4 == 3 || i == limit - 1)) {
+            jstring partial = toJavaString(env, out);
+            env->CallVoidMethod(callback, onToken, partial);
+            env->DeleteLocalRef(partial);
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                break;
+            }
+        }
 
         llama_batch_free(batch);
         batch = llama_batch_init(1, 0, 1);
@@ -130,5 +164,6 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
     }
     llama_batch_free(batch);
     llama_sampler_free(sampler);
+    if (callbackClass) env->DeleteLocalRef(callbackClass);
     return toJavaString(env, out);
 }
