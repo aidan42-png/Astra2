@@ -234,29 +234,30 @@ private fun AstraScreen(activity: MainActivity) {
                                                     val downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
                                                     val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
                                                     val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                                                    DownloadProgress(state, downloaded, total, reason).let { progress ->
-                                                when (progress.state) {
-                                                    DownloadManager.STATUS_SUCCESSFUL -> {
-                                                        status = "Download finished. Verifying model file…"
-                                                        val verification = withContext(Dispatchers.IO) { verifySelectedModel(modelFile, obliterated) }
-                                                        modelReady = verification.first
-                                                        modelBytes = modelFile.length()
-                                                        status = verification.second
-                                                        finished = true
-                                                    }
-                                                    DownloadManager.STATUS_FAILED -> {
-                                                        status = "Download failed (code ${progress.reason}). Received ${formatBytes(progress.downloaded)} of ${formatBytes(progress.total)}."
-                                                        finished = true
-                                                    }
-                                                    DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED -> {
-                                                        modelBytes = progress.downloaded
-                                                        val totalText = if (progress.total > 0) formatBytes(progress.total) else "unknown total"
-                                                        val percent = if (progress.total > 0) " (${(progress.downloaded * 100 / progress.total).coerceIn(0, 100)}%)" else ""
-                                                        status = "Downloading model… ${formatBytes(progress.downloaded)} / $totalText$percent"
-                                                    }
-                                                    else -> status = "Waiting for model download…"
+                                                    DownloadProgress(state, downloaded, total, reason)
                                                 }
                                             }
+                                        }
+                                        when (result?.state) {
+                                            DownloadManager.STATUS_SUCCESSFUL -> {
+                                                status = "Download finished. Verifying model file…"
+                                                val verification = withContext(Dispatchers.IO) { verifySelectedModel(modelFile, obliterated) }
+                                                modelReady = verification.first
+                                                modelBytes = modelFile.length()
+                                                status = verification.second
+                                                finished = true
+                                            }
+                                            DownloadManager.STATUS_FAILED -> {
+                                                status = "Download failed (code ${result.reason}). Received ${formatBytes(result.downloaded)} of ${formatBytes(result.total)}."
+                                                finished = true
+                                            }
+                                            DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED -> {
+                                                modelBytes = result.downloaded
+                                                val totalText = if (result.total > 0) formatBytes(result.total) else "unknown total"
+                                                val percent = if (result.total > 0) " (${(result.downloaded * 100 / result.total).coerceIn(0, 100)}%)" else ""
+                                                status = "Downloading model… ${formatBytes(result.downloaded)} / $totalText$percent"
+                                            }
+                                            else -> status = "Waiting for model download…"
                                         }
                                         if (!finished) delay(1000)
                                     }
