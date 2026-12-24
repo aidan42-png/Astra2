@@ -5,6 +5,6 @@ object NativeLlama {
     }
 
     init { System.loadLibrary("astra_jni") }
-    external fun load(path: String): Boolean
+    external fun load(path: String): String
     external fun generate(prompt: String, maxTokens: Int, callback: TokenCallback): String
 }
