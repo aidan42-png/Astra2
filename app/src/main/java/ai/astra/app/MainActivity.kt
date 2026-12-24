@@ -84,6 +84,7 @@ private fun AstraScreen(activity: MainActivity) {
     var busy by remember { mutableStateOf(false) }
     var modelReady by remember { mutableStateOf(false) }
     var modelLoaded by remember { mutableStateOf(false) }
+    var modelBytes by remember { mutableLongStateOf(0L) }
     var selectedOnlineAi by remember { mutableStateOf("On-device Qwen") }
     var aiMenuExpanded by remember { mutableStateOf(false) }
     var showConnectionSettings by remember { mutableStateOf(false) }
@@ -102,8 +103,10 @@ private fun AstraScreen(activity: MainActivity) {
     }
     val modelFile = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "models/$filename")
     LaunchedEffect(modelFile.absolutePath) {
-        modelReady = isValidGguf(modelFile)
+        modelBytes = modelFile.length()
+        modelReady = withContext(Dispatchers.IO) { isValidGguf(modelFile) }
         modelLoaded = false
+        if (modelReady) status = "Model already downloaded: ${formatBytes(modelBytes)}. You can load it."
     }
 
     MaterialTheme(colorScheme = AstraColors) {
@@ -187,8 +190,13 @@ private fun AstraScreen(activity: MainActivity) {
                         }
                     }
                     Text(
-                        "Make sure your phone has enough free storage and memory. Large models may not run on every device.",
+                        "The model downloads separately from the APK. Expected size: about 5.78 GB. It is stored in Astra app data, so the APK size will not increase.",
                         color = AstraMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "Model stored: ${formatBytes(modelFile.length())}${if (modelReady) " · verified" else if (modelFile.exists()) " · not verified" else " · not downloaded"}",
+                        color = if (modelReady) AstraCyan else AstraMuted,
                         style = MaterialTheme.typography.bodySmall
                     )
                     Button(
@@ -196,6 +204,13 @@ private fun AstraScreen(activity: MainActivity) {
                             busy = true
                             modelReady = false
                             modelLoaded = false
+                            if (isValidGguf(modelFile)) {
+                                modelReady = true
+                                modelBytes = modelFile.length()
+                                status = "Model already downloaded: ${formatBytes(modelBytes)}. Load it instead."
+                                busy = false
+                                return@Button
+                            }
                             status = "Starting model download…"
                             modelFile.parentFile?.mkdirs()
                             if (modelFile.exists()) modelFile.delete()
@@ -219,24 +234,29 @@ private fun AstraScreen(activity: MainActivity) {
                                                     val downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
                                                     val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
                                                     val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                                                    Triple(state, if (total > 0) (downloaded * 100 / total).toInt() else -1, reason)
+                                                    DownloadProgress(state, downloaded, total, reason).let { progress ->
+                                                when (progress.state) {
+                                                    DownloadManager.STATUS_SUCCESSFUL -> {
+                                                        status = "Download finished. Verifying model file…"
+                                                        val verification = withContext(Dispatchers.IO) { verifySelectedModel(modelFile, obliterated) }
+                                                        modelReady = verification.first
+                                                        modelBytes = modelFile.length()
+                                                        status = verification.second
+                                                        finished = true
+                                                    }
+                                                    DownloadManager.STATUS_FAILED -> {
+                                                        status = "Download failed (code ${progress.reason}). Received ${formatBytes(progress.downloaded)} of ${formatBytes(progress.total)}."
+                                                        finished = true
+                                                    }
+                                                    DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED -> {
+                                                        modelBytes = progress.downloaded
+                                                        val totalText = if (progress.total > 0) formatBytes(progress.total) else "unknown total"
+                                                        val percent = if (progress.total > 0) " (${(progress.downloaded * 100 / progress.total).coerceIn(0, 100)}%)" else ""
+                                                        status = "Downloading model… ${formatBytes(progress.downloaded)} / $totalText$percent"
+                                                    }
+                                                    else -> status = "Waiting for model download…"
                                                 }
                                             }
-                                        }
-                                        when (result?.first) {
-                                            DownloadManager.STATUS_SUCCESSFUL -> {
-                                                modelReady = isValidGguf(modelFile)
-                                                status = if (modelReady) "Download verified. You can load the model." else "Download finished, but the file is incomplete or invalid. Please download again."
-                                                finished = true
-                                            }
-                                            DownloadManager.STATUS_FAILED -> {
-                                                status = "Download failed (code ${result.third}). Check your connection and try again."
-                                                finished = true
-                                            }
-                                            DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED -> {
-                                                status = if (result.second >= 0) "Downloading model… ${result.second}%" else "Downloading model…"
-                                            }
-                                            else -> status = "Waiting for download…"
                                         }
                                         if (!finished) delay(1000)
                                     }
@@ -494,7 +514,13 @@ private fun SettingLine(
 }
 
 
-private fun isValidGguf(file: File): Boolean {
+private data class DownloadProgress(val state: Int, val downloaded: Long, val total: Long, val reason: Int)
+
+private const val STANDARD_QWEN_SHA256 = "ef6f244d63abcba4f8d30b7cbd9369e9e798fc33cf21109889373f59af329c93"
+
+private fun formatBytes(bytes: Long): String = String.format(java.util.Locale.US, "%.2f GB", bytes / 1_000_000_000.0)
+
+private fun hasGgufHeader(file: File): Boolean {
     if (!file.isFile || file.length() < 1_000_000_000L) return false
     return runCatching {
         file.inputStream().use { input ->
@@ -506,6 +532,28 @@ private fun isValidGguf(file: File): Boolean {
                 magic[3] == 'F'.code.toByte()
         }
     }.getOrDefault(false)
+}
+
+private fun isValidGguf(file: File): Boolean = hasGgufHeader(file)
+
+private fun verifySelectedModel(file: File, obliterated: Boolean): Pair<Boolean, String> {
+    if (!hasGgufHeader(file)) return false to "Download is incomplete or not a valid GGUF model. Download it again."
+    if (obliterated) return true to "GGUF file detected (${formatBytes(file.length())}). Alternate model signature and size checked."
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    file.inputStream().buffered().use { input ->
+        val buffer = ByteArray(8 * 1024 * 1024)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            digest.update(buffer, 0, count)
+        }
+    }
+    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+    return if (actual.equals(STANDARD_QWEN_SHA256, ignoreCase = true)) {
+        true to "Model verified: ${formatBytes(file.length())}. SHA-256 matches the official model. You can load it."
+    } else {
+        false to "Model checksum mismatch. The file is corrupted or incomplete. Download it again."
+    }
 }
 
 private fun generateLocalWithTimeout(prompt: String): String {
