@@ -394,11 +394,12 @@ private fun AstraScreen(activity: MainActivity) {
                             val chosenProvider = selectedOnlineAi
                             val chosenKey = apiKeys[chosenProvider].orEmpty()
                             status = if (chosenProvider == "On-device Qwen") "Running Qwen locally. The first reply may take several minutes…" else "Contacting $chosenProvider…"
-                            answer = ""
+                            answer = if (chosenProvider == "On-device Qwen") "Thinking… Qwen's private reasoning is hidden while it prepares the final answer." else ""
                             activity.lifecycleScope.launch(Dispatchers.IO) {
                                 val result = runCatching {
                                     if (chosenProvider == "On-device Qwen") {
-                                        generateLocalWithTimeout(currentPrompt) { partial ->
+                                        val localPrompt = "Think carefully before answering. Keep private reasoning internal and provide a clear, concise final answer.\\n\\n$currentPrompt"
+                                        generateLocalWithTimeout(localPrompt) { partial ->
                                             activity.runOnUiThread { answer = partial }
                                         }
                                     } else {
@@ -593,17 +594,19 @@ private fun visibleModelAnswer(raw: String): String {
 
 private fun generateLocalWithTimeout(prompt: String, onPartial: (String) -> Unit): String {
     val task = FutureTask<String> {
-        NativeLlama.generate(prompt, 512, NativeLlama.TokenCallback { partial ->
+        // Qwen can spend a substantial part of its output budget on private reasoning.
+        // Give it enough room to reach the final answer while keeping the reasoning hidden.
+        NativeLlama.generate(prompt, 1024, NativeLlama.TokenCallback { partial ->
             val visible = visibleModelAnswer(partial)
-            onPartial(visible)
+            onPartial(if (visible.isBlank()) "Thinking… Qwen's private reasoning is hidden." else visible)
         })
     }
     Thread(task, "AstraLocalInference").apply { isDaemon = true }.start()
     val result = try {
-        task.get(300, TimeUnit.SECONDS)
+        task.get(600, TimeUnit.SECONDS)
     } catch (e: TimeoutException) {
         task.cancel(true)
-        throw IllegalStateException("Local Qwen did not finish within 5 minutes. Try a shorter message or the 4B model.")
+        throw IllegalStateException("Local Qwen did not finish within 10 minutes. The model may be too slow for this device or memory may be constrained. Try the 4B model.")
     }
     if (result.startsWith("ASTRA_NATIVE_ERROR:")) {
         throw IllegalStateException(result.removePrefix("ASTRA_NATIVE_ERROR: ").trim())
