@@ -263,7 +263,7 @@ private fun AstraScreen(activity: MainActivity) {
                                         when (result?.state) {
                                             DownloadManager.STATUS_SUCCESSFUL -> {
                                                 status = "Download finished. Verifying model file…"
-                                                val verification = withContext(Dispatchers.IO) { verifySelectedModel(modelFile, obliterated) }
+                                                val verification = withContext(Dispatchers.IO) { verifySelectedModel(modelFile, obliterated, smallerModel) }
                                                 modelReady = verification.first
                                                 modelBytes = modelFile.length()
                                                 status = verification.second
