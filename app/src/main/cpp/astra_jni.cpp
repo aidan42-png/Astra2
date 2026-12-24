@@ -41,9 +41,9 @@ static jstring toJavaString(JNIEnv* env, const std::string& input) {
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_ai_astra_app_NativeLlama_load(JNIEnv* env, jobject, jstring path) {
-    if (!path) return JNI_FALSE;
+    if (!path) return toJavaString(env, "ASTRA_LOAD_ERROR: Model path was empty.");
     const char* p = env->GetStringUTFChars(path, nullptr);
-    if (!p) return JNI_FALSE;
+    if (!p) return toJavaString(env, "ASTRA_LOAD_ERROR: Android could not read the model path.");
 
     if (ctx) { llama_free(ctx); ctx = nullptr; }
     if (model) { llama_model_free(model); model = nullptr; }
@@ -53,7 +53,7 @@ Java_ai_astra_app_NativeLlama_load(JNIEnv* env, jobject, jstring path) {
     mp.n_gpu_layers = 0;
     model = llama_model_load_from_file(p, mp);
     env->ReleaseStringUTFChars(path, p);
-    if (!model) return JNI_FALSE;
+    if (!model) return toJavaString(env, "ASTRA_LOAD_ERROR: llama.cpp could not load this GGUF. Check model architecture, file integrity, and available RAM.");
 
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = 2048;
@@ -66,18 +66,18 @@ Java_ai_astra_app_NativeLlama_load(JNIEnv* env, jobject, jstring path) {
     if (!ctx) {
         llama_model_free(model);
         model = nullptr;
-        return JNI_FALSE;
+        return toJavaString(env, "ASTRA_LOAD_ERROR: Model weights loaded but inference context could not be created. Available RAM may be insufficient.");
     }
-    return JNI_TRUE;
+    return toJavaString(env, "OK");
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jint maxTokens, jobject callback) {
-    if (!ctx || !model) return env->NewStringUTF("Load a model first.");
-    if (!prompt) return env->NewStringUTF("Enter a message first.");
+    if (!ctx || !model) return toJavaString(env, "ASTRA_NATIVE_ERROR: No loaded model/context. Load the model again.");
+    if (!prompt) return toJavaString(env, "ASTRA_NATIVE_ERROR: Message was empty.");
 
     const char* p = env->GetStringUTFChars(prompt, nullptr);
-    if (!p) return env->NewStringUTF("Could not read the message.");
+    if (!p) return toJavaString(env, "ASTRA_NATIVE_ERROR: Could not read the message from Android.");
 
     // Format with the exact chat template embedded in this GGUF model.
     llama_chat_message message = {"user", p};
@@ -88,7 +88,7 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
         chatTemplate, &message, 1, true, formatted.data(), static_cast<int32_t>(formatted.size()));
     if (formattedBytes < 0) {
         env->ReleaseStringUTFChars(prompt, p);
-        return env->NewStringUTF("This model's embedded chat template is not supported by this llama.cpp build.");
+        return toJavaString(env, "ASTRA_NATIVE_ERROR: Embedded GGUF chat template is unsupported by this llama.cpp build.");
     }
     if (static_cast<size_t>(formattedBytes) >= formatted.size()) {
         formatted.resize(static_cast<size_t>(formattedBytes) + 1);
@@ -97,20 +97,20 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
     }
     env->ReleaseStringUTFChars(prompt, p);
     if (formattedBytes <= 0 || static_cast<size_t>(formattedBytes) >= formatted.size()) {
-        return env->NewStringUTF("Could not format the model's chat prompt.");
+        return toJavaString(env, "ASTRA_NATIVE_ERROR: Chat template returned an invalid prompt length.");
     }
 
     const std::string chatPrompt(formatted.data(), static_cast<size_t>(formattedBytes));
     const llama_vocab* vocab = llama_model_get_vocab(model);
     const int promptBytes = static_cast<int>(chatPrompt.size());
     int needed = llama_tokenize(vocab, chatPrompt.c_str(), promptBytes, nullptr, 0, true, true);
-    if (needed >= 0) return env->NewStringUTF("Could not tokenize the model chat prompt.");
+    if (needed >= 0) return toJavaString(env, "ASTRA_NATIVE_ERROR: Tokenizer could not calculate the prompt token count.");
     std::vector<llama_token> toks(static_cast<size_t>(-needed));
     int n = llama_tokenize(vocab, chatPrompt.c_str(), promptBytes, toks.data(), static_cast<int>(toks.size()), true, true);
-    if (n <= 0) return env->NewStringUTF("Could not tokenize prompt.");
+    if (n <= 0) return toJavaString(env, "ASTRA_NATIVE_ERROR: Tokenizer returned zero or invalid prompt tokens.");
     const uint32_t contextSize = llama_n_ctx(ctx);
     if (static_cast<uint32_t>(n) >= contextSize) {
-        return env->NewStringUTF("That message is too long for the available model context.");
+        return toJavaString(env, "ASTRA_NATIVE_ERROR: Message exceeds the 2048-token context.");
     }
 
     llama_memory_clear(llama_get_memory(ctx), true);
@@ -125,7 +125,7 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
     batch.n_tokens = n;
     if (llama_decode(ctx, batch) != 0) {
         llama_batch_free(batch);
-        return env->NewStringUTF("Prompt evaluation failed. The model could not process this message.");
+        return toJavaString(env, "ASTRA_NATIVE_ERROR: Prompt evaluation failed during llama_decode.");
     }
 
     jclass callbackClass = callback ? env->GetObjectClass(callback) : nullptr;
@@ -135,6 +135,7 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
     const int limit = std::max(0, std::min({static_cast<int>(maxTokens), 512, static_cast<int>(contextSize) - n}));
+    bool decodeFailed = false;
     for (int i = 0; i < limit; ++i) {
         llama_token token = llama_sampler_sample(sampler, ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
@@ -161,10 +162,12 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
         batch.seq_id[0][0] = 0;
         batch.logits[0] = true;
         batch.n_tokens = 1;
-        if (llama_decode(ctx, batch) != 0) break;
+        if (llama_decode(ctx, batch) != 0) { decodeFailed = true; break; }
     }
     llama_batch_free(batch);
     llama_sampler_free(sampler);
     if (callbackClass) env->DeleteLocalRef(callbackClass);
+    if (decodeFailed) return toJavaString(env, "ASTRA_NATIVE_ERROR: llama_decode failed during token generation. This may indicate memory pressure or a backend error.");
+    if (out.empty()) return toJavaString(env, "ASTRA_NATIVE_ERROR: Model generated no text tokens. Check the GGUF chat template and end-of-generation behavior.");
     return toJavaString(env, out);
 }
