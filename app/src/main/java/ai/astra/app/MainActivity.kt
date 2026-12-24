@@ -205,15 +205,14 @@ private fun AstraScreen(activity: MainActivity) {
                     Button(
                         onClick = {
                             busy = true
-                            modelReady = false
-                            modelLoaded = false
                             if (modelReady && isValidGguf(modelFile)) {
-                                modelReady = true
                                 modelBytes = modelFile.length()
                                 status = "Model already downloaded: ${formatBytes(modelBytes)}. Load it instead."
                                 busy = false
                                 return@Button
                             }
+                            modelReady = false
+                            modelLoaded = false
                             status = "Starting model download…"
                             modelFile.parentFile?.mkdirs()
                             if (modelFile.exists()) modelFile.delete()
