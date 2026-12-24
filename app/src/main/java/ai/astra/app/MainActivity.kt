@@ -398,7 +398,7 @@ private fun AstraScreen(activity: MainActivity) {
                             activity.lifecycleScope.launch(Dispatchers.IO) {
                                 val result = runCatching {
                                     if (chosenProvider == "On-device Qwen") {
-                                        val localPrompt = "Think carefully before answering. Keep private reasoning internal and provide a clear, concise final answer.\\n\\n$currentPrompt"
+                                        val localPrompt = "Think carefully before answering. Keep private reasoning internal and provide a clear, concise final answer.\n\n$currentPrompt"
                                         generateLocalWithTimeout(localPrompt) { partial ->
                                             activity.runOnUiThread { answer = partial }
                                         }
