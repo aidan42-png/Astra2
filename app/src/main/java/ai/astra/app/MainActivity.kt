@@ -104,9 +104,12 @@ private fun AstraScreen(activity: MainActivity) {
     val modelFile = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "models/$filename")
     LaunchedEffect(modelFile.absolutePath) {
         modelBytes = modelFile.length()
-        modelReady = withContext(Dispatchers.IO) { isValidGguf(modelFile) }
         modelLoaded = false
-        if (modelReady) status = "Model already downloaded: ${formatBytes(modelBytes)}. You can load it."
+        if (modelFile.exists()) status = "Checking downloaded model file…"
+        val verification = withContext(Dispatchers.IO) { verifySelectedModel(modelFile, obliterated) }
+        modelReady = verification.first
+        modelBytes = modelFile.length()
+        if (modelFile.exists()) status = verification.second
     }
 
     MaterialTheme(colorScheme = AstraColors) {
@@ -204,7 +207,7 @@ private fun AstraScreen(activity: MainActivity) {
                             busy = true
                             modelReady = false
                             modelLoaded = false
-                            if (isValidGguf(modelFile)) {
+                            if (modelReady && isValidGguf(modelFile)) {
                                 modelReady = true
                                 modelBytes = modelFile.length()
                                 status = "Model already downloaded: ${formatBytes(modelBytes)}. Load it instead."
