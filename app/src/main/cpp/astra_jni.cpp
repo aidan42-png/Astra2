@@ -134,7 +134,8 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
     llama_sampler* sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     llama_sampler_chain_add(sampler, llama_sampler_init_temp(0.7f));
     llama_sampler_chain_add(sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
-    const int limit = std::max(0, std::min({static_cast<int>(maxTokens), 512, static_cast<int>(contextSize) - n}));
+    // Keep the native cap aligned with the Kotlin request; Qwen reasoning can consume hundreds of tokens before its final answer.
+    const int limit = std::max(0, std::min({static_cast<int>(maxTokens), 1024, static_cast<int>(contextSize) - n}));
     bool decodeFailed = false;
     for (int i = 0; i < limit; ++i) {
         llama_token token = llama_sampler_sample(sampler, ctx, -1);
