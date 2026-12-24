@@ -79,8 +79,8 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
     if (!p) return env->NewStringUTF("Could not read the message.");
     // Qwen instruct models expect a chat-formatted turn, not raw plain text.
     const std::string chatPrompt =
-        "<|im_start|>user\\n" + std::string(p) +
-        "<|im_end|>\\n<|im_start|>assistant\\n";
+        "<|im_start|>user\n" + std::string(p) +
+        "<|im_end|>\n<|im_start|>assistant\n";
     env->ReleaseStringUTFChars(prompt, p);
     const llama_vocab* vocab = llama_model_get_vocab(model);
     const int promptBytes = static_cast<int>(chatPrompt.size());
