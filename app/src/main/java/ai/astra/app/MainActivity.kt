@@ -397,8 +397,10 @@ private fun AstraScreen(activity: MainActivity) {
                                 val result = runCatching {
                                     if (chosenProvider == "On-device Qwen") {
                                         generateLocalWithTimeout(
-                                            (if (reasoning) "Think carefully and provide a concise answer.\n" else "") + currentPrompt
-                                        )
+                                            (if (reasoning) "Think carefully and explain your reasoning clearly.\n" else "") + currentPrompt
+                                        ) { partial ->
+                                            activity.runOnUiThread { answer = partial }
+                                        }
                                     } else {
                                         OnlineAiClient.reply(chosenProvider, chosenKey, currentPrompt, reasoning)
                                     }
@@ -581,14 +583,16 @@ private fun verifySelectedModel(file: File, obliterated: Boolean, smallerModel: 
     }
 }
 
-private fun generateLocalWithTimeout(prompt: String): String {
-    val task = FutureTask<String> { NativeLlama.generate(prompt, 96) }
+private fun generateLocalWithTimeout(prompt: String, onPartial: (String) -> Unit): String {
+    val task = FutureTask<String> {
+        NativeLlama.generate(prompt, 512, NativeLlama.TokenCallback { partial -> onPartial(partial) })
+    }
     Thread(task, "AstraLocalInference").apply { isDaemon = true }.start()
     val result = try {
-        task.get(180, TimeUnit.SECONDS)
+        task.get(300, TimeUnit.SECONDS)
     } catch (e: TimeoutException) {
         task.cancel(true)
-        throw IllegalStateException("Local Qwen took longer than 3 minutes. The 9B model may be too slow or memory-limited on this device. Try a shorter message, turn reasoning off, or reload the model.")
+        throw IllegalStateException("Local Qwen did not finish within 5 minutes. Partial text, if any, remains visible. Try a shorter message or the 4B model.")
     }
     if (result.isBlank()) throw IllegalStateException("Local Qwen returned an empty response. Reload the model and try again.")
     return result
