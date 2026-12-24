@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AstraScreen(activity: MainActivity) {
     var obliterated by remember { mutableStateOf(false) }
+    var smallerModel by remember { mutableStateOf(false) }
     var reasoning by remember { mutableStateOf(true) }
     var status by remember { mutableStateOf("Choose a local model to get started.") }
     var prompt by remember { mutableStateOf("") }
@@ -95,18 +96,22 @@ private fun AstraScreen(activity: MainActivity) {
         }
     }
 
-    val filename = if (obliterated) "Qwen3.5-9B-OBLITERATED.Q4_K_M.gguf" else "Qwen3.5-9B-Q4_K_M.gguf"
-    val url = if (obliterated) {
-        "https://huggingface.co/mradermacher/Qwen3.5-9B-OBLITERATED-GGUF/resolve/main/Qwen3.5-9B-OBLITERATED.Q4_K_M.gguf"
-    } else {
-        "https://huggingface.co/SoAIHQ/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf"
+    val filename = when {
+        smallerModel -> "Qwen3.5-4B-Q4_K_M.gguf"
+        obliterated -> "Qwen3.5-9B-OBLITERATED.Q4_K_M.gguf"
+        else -> "Qwen3.5-9B-Q4_K_M.gguf"
+    }
+    val url = when {
+        smallerModel -> "https://huggingface.co/Canfield/Qwen3.5-4B-Q4_K_M-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf"
+        obliterated -> "https://huggingface.co/mradermacher/Qwen3.5-9B-OBLITERATED-GGUF/resolve/main/Qwen3.5-9B-OBLITERATED.Q4_K_M.gguf"
+        else -> "https://huggingface.co/SoAIHQ/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf"
     }
     val modelFile = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "models/$filename")
     LaunchedEffect(modelFile.absolutePath) {
         modelBytes = modelFile.length()
         modelLoaded = false
         if (modelFile.exists()) status = "Checking downloaded model file…"
-        val verification = withContext(Dispatchers.IO) { verifySelectedModel(modelFile, obliterated) }
+        val verification = withContext(Dispatchers.IO) { verifySelectedModel(modelFile, obliterated, smallerModel) }
         modelReady = verification.first
         modelBytes = modelFile.length()
         if (modelFile.exists()) status = verification.second
@@ -158,6 +163,20 @@ private fun AstraScreen(activity: MainActivity) {
 
                 AstraPanelCard(title = "BEHAVIOR", subtitle = "Tune how Astra responds") {
                     SettingLine(
+                        title = "Qwen 3.5 · 4B model",
+                        description = "Use the lighter ~2.71 GB model instead of the 9B model.",
+                        checked = smallerModel,
+                        onCheckedChange = {
+                            smallerModel = it
+                            if (it) obliterated = false
+                            modelReady = false
+                            modelLoaded = false
+                            answer = ""
+                            status = if (it) "Selected Qwen 3.5 4B. Download and load this smaller model to continue." else "Selected the 9B model. Download and load it to continue."
+                        }
+                    )
+                    HorizontalDivider(color = Color(0xFF26364B))
+                    SettingLine(
                         title = "Reasoning mode",
                         description = "Ask the model to think through responses.",
                         checked = reasoning,
@@ -170,10 +189,11 @@ private fun AstraScreen(activity: MainActivity) {
                         checked = obliterated,
                         onCheckedChange = {
                             obliterated = it
+                            if (it) smallerModel = false
                             modelReady = false
                             modelLoaded = false
                             answer = ""
-                            status = if (it) "Selected obliterated Qwen. Download and load it to continue." else "Selected standard Qwen. Download and load it to continue."
+                            status = if (it) "Selected obliterated Qwen 9B. Download and load it to continue." else "Selected standard Qwen 9B. Download and load it to continue."
                         }
                     )
                 }
@@ -181,7 +201,7 @@ private fun AstraScreen(activity: MainActivity) {
                 AstraPanelCard(title = "LOCAL MODEL", subtitle = "Run Qwen directly on this device") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Qwen 3.5 · 9B", color = AstraText, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(if (smallerModel) "Qwen 3.5 · 4B" else "Qwen 3.5 · 9B", color = AstraText, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text("GGUF · Q4_K_M", color = AstraCyan, style = MaterialTheme.typography.labelMedium)
                         }
                         Box(
@@ -189,11 +209,11 @@ private fun AstraScreen(activity: MainActivity) {
                                 .background(AstraPanelRaised, RoundedCornerShape(10.dp))
                                 .padding(horizontal = 10.dp, vertical = 7.dp)
                         ) {
-                            Text("~5.8 GB", color = AstraText, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                            Text(if (smallerModel) "~2.71 GB" else "~5.8 GB", color = AstraText, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     Text(
-                        "The model downloads separately from the APK. Expected size: about 5.78 GB. It is stored in Astra app data, so the APK size will not increase.",
+                        if (smallerModel) "The 4B model downloads separately from the APK. Expected size: about 2.71 GB. It is stored in Astra app data, so the APK size will not increase." else "The 9B model downloads separately from the APK. Expected size: about 5.78 GB. It is stored in Astra app data, so the APK size will not increase.",
                         color = AstraMuted,
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -520,6 +540,7 @@ private fun SettingLine(
 private data class DownloadProgress(val state: Int, val downloaded: Long, val total: Long, val reason: Int)
 
 private const val STANDARD_QWEN_SHA256 = "ef6f244d63abcba4f8d30b7cbd9369e9e798fc33cf21109889373f59af329c93"
+private const val QWEN_4B_SHA256 = "25082a7dd3776cc3c741c6347d3bd04523f05796607b3fbc32fa3a25dfa1418c"
 
 private fun formatBytes(bytes: Long): String = String.format(java.util.Locale.US, "%.2f GB", bytes / 1_000_000_000.0)
 
@@ -539,9 +560,10 @@ private fun hasGgufHeader(file: File): Boolean {
 
 private fun isValidGguf(file: File): Boolean = hasGgufHeader(file)
 
-private fun verifySelectedModel(file: File, obliterated: Boolean): Pair<Boolean, String> {
+private fun verifySelectedModel(file: File, obliterated: Boolean, smallerModel: Boolean): Pair<Boolean, String> {
     if (!hasGgufHeader(file)) return false to "Download is incomplete or not a valid GGUF model. Download it again."
     if (obliterated) return true to "GGUF file detected (${formatBytes(file.length())}). Alternate model signature and size checked."
+    val expectedHash = if (smallerModel) QWEN_4B_SHA256 else STANDARD_QWEN_SHA256
     val digest = java.security.MessageDigest.getInstance("SHA-256")
     file.inputStream().buffered().use { input ->
         val buffer = ByteArray(8 * 1024 * 1024)
@@ -552,8 +574,8 @@ private fun verifySelectedModel(file: File, obliterated: Boolean): Pair<Boolean,
         }
     }
     val actual = digest.digest().joinToString("") { "%02x".format(it) }
-    return if (actual.equals(STANDARD_QWEN_SHA256, ignoreCase = true)) {
-        true to "Model verified: ${formatBytes(file.length())}. SHA-256 matches the official model. You can load it."
+    return if (actual.equals(expectedHash, ignoreCase = true)) {
+        true to "Model verified: ${formatBytes(file.length())}. SHA-256 matches the selected Qwen model. You can load it."
     } else {
         false to "Model checksum mismatch. The file is corrupted or incomplete. Download it again."
     }
