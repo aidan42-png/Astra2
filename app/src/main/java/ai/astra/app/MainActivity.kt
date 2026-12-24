@@ -301,10 +301,12 @@ private fun AstraScreen(activity: MainActivity) {
                             busy = true
                             status = "Loading model…"
                             activity.lifecycleScope.launch(Dispatchers.IO) {
-                                val ok = runCatching { NativeLlama.load(modelFile.absolutePath) }.getOrDefault(false)
+                                val loadResult = runCatching { NativeLlama.load(modelFile.absolutePath) }
+                                    .getOrElse { "ASTRA_LOAD_ERROR: ${it.message ?: it.javaClass.simpleName}" }
+                                val ok = loadResult == "OK"
                                 withContext(Dispatchers.Main) {
                                     modelLoaded = ok
-                                    status = if (ok) "Model loaded. Ready to chat." else "Model load failed; check the download, storage, and available RAM."
+                                    status = if (ok) "Model loaded. Ready to chat." else loadResult.removePrefix("ASTRA_LOAD_ERROR: ")
                                     busy = false
                                 }
                             }
@@ -603,8 +605,11 @@ private fun generateLocalWithTimeout(prompt: String, onPartial: (String) -> Unit
         task.cancel(true)
         throw IllegalStateException("Local Qwen did not finish within 5 minutes. Try a shorter message or the 4B model.")
     }
+    if (result.startsWith("ASTRA_NATIVE_ERROR:")) {
+        throw IllegalStateException(result.removePrefix("ASTRA_NATIVE_ERROR: ").trim())
+    }
     val visible = visibleModelAnswer(result)
-    if (visible.isBlank()) throw IllegalStateException("Qwen produced reasoning but no final answer. Try disabling reasoning or reload the model.")
+    if (visible.isBlank()) throw IllegalStateException("Qwen generated no visible final answer. The native engine returned text, but no final answer was found after filtering reasoning.")
     return visible
 }
 
