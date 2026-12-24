@@ -396,9 +396,7 @@ private fun AstraScreen(activity: MainActivity) {
                             activity.lifecycleScope.launch(Dispatchers.IO) {
                                 val result = runCatching {
                                     if (chosenProvider == "On-device Qwen") {
-                                        generateLocalWithTimeout(
-                                            (if (reasoning) "Think carefully and explain your reasoning clearly.\n" else "") + currentPrompt
-                                        ) { partial ->
+                                        generateLocalWithTimeout(currentPrompt) { partial ->
                                             activity.runOnUiThread { answer = partial }
                                         }
                                     } else {
@@ -583,19 +581,31 @@ private fun verifySelectedModel(file: File, obliterated: Boolean, smallerModel: 
     }
 }
 
+private fun visibleModelAnswer(raw: String): String {
+    // Qwen may emit private reasoning inside <think> tags. Never show that content in the chat UI.
+    val close = raw.lastIndexOf("</think>", ignoreCase = true)
+    if (close >= 0) return raw.substring(close + "</think>".length).trim()
+    if (raw.contains("<think>", ignoreCase = true)) return ""
+    return raw.replace(Regex("</?\\|?\\s*(analysis|final|assistant)\\s*\\|?>", RegexOption.IGNORE_CASE), "").trim()
+}
+
 private fun generateLocalWithTimeout(prompt: String, onPartial: (String) -> Unit): String {
     val task = FutureTask<String> {
-        NativeLlama.generate(prompt, 512, NativeLlama.TokenCallback { partial -> onPartial(partial) })
+        NativeLlama.generate(prompt, 512, NativeLlama.TokenCallback { partial ->
+            val visible = visibleModelAnswer(partial)
+            onPartial(visible)
+        })
     }
     Thread(task, "AstraLocalInference").apply { isDaemon = true }.start()
     val result = try {
         task.get(300, TimeUnit.SECONDS)
     } catch (e: TimeoutException) {
         task.cancel(true)
-        throw IllegalStateException("Local Qwen did not finish within 5 minutes. Partial text, if any, remains visible. Try a shorter message or the 4B model.")
+        throw IllegalStateException("Local Qwen did not finish within 5 minutes. Try a shorter message or the 4B model.")
     }
-    if (result.isBlank()) throw IllegalStateException("Local Qwen returned an empty response. Reload the model and try again.")
-    return result
+    val visible = visibleModelAnswer(result)
+    if (visible.isBlank()) throw IllegalStateException("Qwen produced reasoning but no final answer. Try disabling reasoning or reload the model.")
+    return visible
 }
 
 private object OnlineAiClient {
