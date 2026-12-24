@@ -377,7 +377,7 @@ private fun AstraScreen(activity: MainActivity) {
                                 val result = runCatching {
                                     if (chosenProvider == "On-device Qwen") {
                                         generateLocalWithTimeout(
-                                            (if (reasoning) "Think carefully and reason step by step.\\n" else "") + currentPrompt
+                                            (if (reasoning) "Think carefully and provide a concise answer.\n" else "") + currentPrompt
                                         )
                                     } else {
                                         OnlineAiClient.reply(chosenProvider, chosenKey, currentPrompt, reasoning)
@@ -560,13 +560,13 @@ private fun verifySelectedModel(file: File, obliterated: Boolean): Pair<Boolean,
 }
 
 private fun generateLocalWithTimeout(prompt: String): String {
-    val task = FutureTask<String> { NativeLlama.generate(prompt, 192) }
+    val task = FutureTask<String> { NativeLlama.generate(prompt, 96) }
     Thread(task, "AstraLocalInference").apply { isDaemon = true }.start()
     val result = try {
-        task.get(300, TimeUnit.SECONDS)
+        task.get(180, TimeUnit.SECONDS)
     } catch (e: TimeoutException) {
         task.cancel(true)
-        throw IllegalStateException("Local Qwen took longer than 5 minutes and did not return. Try reloading the model or using a shorter message.")
+        throw IllegalStateException("Local Qwen took longer than 3 minutes. The 9B model may be too slow or memory-limited on this device. Try a shorter message, turn reasoning off, or reload the model.")
     }
     if (result.isBlank()) throw IllegalStateException("Local Qwen returned an empty response. Reload the model and try again.")
     return result
