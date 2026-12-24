@@ -56,10 +56,11 @@ Java_ai_astra_app_NativeLlama_load(JNIEnv* env, jobject, jstring path) {
     if (!model) return JNI_FALSE;
 
     llama_context_params cp = llama_context_default_params();
-    cp.n_ctx = 1024;
-    cp.n_batch = 1024;
-    cp.n_ubatch = 256;
-    cp.n_threads = std::max(2, static_cast<int>(std::thread::hardware_concurrency() / 2));
+    cp.n_ctx = 2048;
+    cp.n_batch = 512;
+    cp.n_ubatch = 128;
+    const unsigned int cores = std::thread::hardware_concurrency();
+    cp.n_threads = std::max(2, std::min(6, static_cast<int>(cores == 0 ? 4 : cores / 2)));
     cp.n_threads_batch = cp.n_threads;
     ctx = llama_init_from_model(model, cp);
     if (!ctx) {
