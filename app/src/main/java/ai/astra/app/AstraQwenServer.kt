@@ -94,8 +94,11 @@ object AstraQwenServer {
             val message = JSONObject(responseText).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
                 ?: throw IllegalStateException("Qwen server returned no chat message.")
             val content = message.optString("content").ifBlank { message.optString("reasoning_content") }
-            if (content.isBlank()) throw IllegalStateException("Qwen returned an empty answer.")
-            return content
+            val thinkEnd = content.lastIndexOf("</think>", ignoreCase = true)
+            val visible = if (thinkEnd >= 0) content.substring(thinkEnd + "</think>".length).trim()
+                else if (content.contains("<think>", ignoreCase = true)) "" else content.trim()
+            if (visible.isBlank()) throw IllegalStateException("Qwen returned no visible final answer after its private reasoning.")
+            return visible
         } finally {
             connection.disconnect()
         }
