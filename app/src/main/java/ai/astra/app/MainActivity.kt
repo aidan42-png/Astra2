@@ -429,13 +429,13 @@ private fun AstraScreen(activity: MainActivity) {
                             prompt = ""
                             val chosenProvider = selectedOnlineAi
                             val chosenKey = apiKeys[chosenProvider].orEmpty()
+                            val previousHistory = chatHistory
                             status = if (chosenProvider == "On-device Qwen") "Running Qwen locally. The first reply may take several minutes…" else "Contacting $chosenProvider…"
                             answer = if (chosenProvider == "On-device Qwen") "Thinking… Qwen's private reasoning is hidden while it prepares the final answer." else ""
                             activity.lifecycleScope.launch(Dispatchers.IO) {
                                 val result = runCatching {
                                     if (chosenProvider == "On-device Qwen") {
-                                        val requestHistory = chatHistory + ("user" to currentPrompt)
-                                        AstraQwenServer.chat(requestHistory)
+                                        AstraQwenServer.chat(previousHistory + ("user" to currentPrompt))
                                     } else {
                                         OnlineAiClient.reply(chosenProvider, chosenKey, currentPrompt, reasoning)
                                     }
@@ -443,7 +443,7 @@ private fun AstraScreen(activity: MainActivity) {
                                 withContext(Dispatchers.Main) {
                                     answer = result
                                     if (chosenProvider == "On-device Qwen" && !result.startsWith("Astra error:")) {
-                                        chatHistory = (chatHistory + ("user" to currentPrompt) + ("assistant" to result)).takeLast(14)
+                                        chatHistory = (previousHistory + ("user" to currentPrompt) + ("assistant" to result)).takeLast(14)
                                     }
                                     val failed = result.startsWith("Astra error:") || result.startsWith("Connection error:") || result.startsWith("Could not ") || result.startsWith("Load a model first.") || result.startsWith("That message is too long") || result.startsWith("Prompt evaluation failed")
                                     status = if (failed) "Could not get a reply from $chosenProvider. See the response panel for details." else "Reply received from $chosenProvider."
