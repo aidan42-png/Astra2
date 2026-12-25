@@ -94,6 +94,16 @@ jobs:
               raise SystemExit("The packaged Qwen server executable was not found.")
           PY
           BUILD_TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/debug.keystore" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
           "$BUILD_TOOLS/zipalign" -f -p 4 "$TMP_DIR/unsigned.apk" "$TMP_DIR/aligned.apk"
           "$BUILD_TOOLS/apksigner" sign \
             --ks "$HOME/.android/debug.keystore" \
