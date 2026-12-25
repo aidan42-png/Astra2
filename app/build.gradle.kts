@@ -19,6 +19,7 @@ android {
  externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.31.6" } }
  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
  buildFeatures { compose = true }
+ packaging { jniLibs { useLegacyPackaging = true } }
 }
 dependencies {
  implementation(platform("androidx.compose:compose-bom:2025.05.01"))
