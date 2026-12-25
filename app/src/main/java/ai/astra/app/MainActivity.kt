@@ -72,6 +72,11 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent { AstraScreen(this) }
     }
+
+    override fun onDestroy() {
+        AstraQwenServer.stop()
+        super.onDestroy()
+    }
 }
 
 @Composable
