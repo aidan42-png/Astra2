@@ -1,10 +1,6 @@
 package ai.astra.app
 
-import android.app.DownloadManager
-import android.content.Context
-import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -112,7 +108,7 @@ private fun AstraScreen(activity: MainActivity) {
         obliterated -> "https://huggingface.co/mradermacher/Qwen3.5-9B-OBLITERATED-GGUF/resolve/main/Qwen3.5-9B-OBLITERATED.Q4_K_M.gguf"
         else -> "https://huggingface.co/SoAIHQ/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf"
     }
-    val modelFile = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "models/$filename")
+    val modelFile = File(activity.filesDir, "models/$filename")
     LaunchedEffect(modelFile.absolutePath) {
         modelBytes = modelFile.length()
         modelLoaded = false
@@ -136,58 +132,66 @@ private fun AstraScreen(activity: MainActivity) {
             "https://huggingface.co/Canfield/Qwen3.5-4B-Q4_K_M-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf"
         else
             "https://huggingface.co/SoAIHQ/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf"
-        val target = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "models/$downloadName")
-        status = "Starting Qwen 3.5 ${if (use4B) "4B" else "9B"} download…"
-        target.parentFile?.mkdirs()
-        if (target.exists()) target.delete()
+        val modelDirectory = File(activity.filesDir, "models")
+        val target = File(modelDirectory, downloadName)
+        val partial = File(modelDirectory, "$downloadName.part")
+        status = "Downloading Qwen ${if (use4B) "4B" else "9B"} directly into Astra's private app storage…"
+        modelDirectory.mkdirs()
+        target.delete()
+        partial.delete()
         activity.lifecycleScope.launch {
             try {
-                val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                val request = DownloadManager.Request(Uri.parse(downloadUrl))
-                    .setTitle("Astra Qwen 3.5 ${if (use4B) "4B" else "9B"}")
-                    .setDescription("Downloading $downloadName")
-                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                    .setAllowedOverMetered(true)
-                    .setAllowedOverRoaming(false)
-                    .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, "models/$downloadName")
-                val id = manager.enqueue(request)
-                var finished = false
-                while (!finished) {
-                    val result = withContext(Dispatchers.IO) {
-                        manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
-                            if (!cursor.moveToFirst()) null else {
-                                val state = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                                val downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-                                val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-                                val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                                DownloadProgress(state, downloaded, total, reason)
+                withContext(Dispatchers.IO) {
+                    val connection = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = true
+                        connectTimeout = 30000
+                        readTimeout = 120000
+                        requestMethod = "GET"
+                        setRequestProperty("User-Agent", "Astra-Android/1.0")
+                    }
+                    try {
+                        val code = connection.responseCode
+                        if (code !in 200..299) throw IllegalStateException("Model download returned HTTP $code.")
+                        val total = connection.contentLengthLong
+                        var received = 0L
+                        var lastUpdate = 0L
+                        connection.inputStream.buffered().use { input ->
+                            partial.outputStream().buffered().use { output ->
+                                val buffer = ByteArray(1024 * 1024)
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    output.write(buffer, 0, count)
+                                    received += count
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastUpdate >= 1000) {
+                                        lastUpdate = now
+                                        withContext(Dispatchers.Main) {
+                                            modelBytes = received
+                                            val totalText = if (total > 0) formatBytes(total) else "unknown total"
+                                            val percent = if (total > 0) " (${(received * 100 / total).coerceIn(0, 100)}%)" else ""
+                                            status = "Downloading Qwen ${if (use4B) "4B" else "9B"} into private app storage… ${formatBytes(received)} / $totalText$percent"
+                                        }
+                                    }
+                                }
+                                output.flush()
                             }
                         }
+                        if (total > 0 && received != total) throw IllegalStateException("Download incomplete: received ${formatBytes(received)} of ${formatBytes(total)}.")
+                        if (!partial.renameTo(target)) throw IllegalStateException("Could not move the completed model into Astra's models folder.")
+                    } finally {
+                        connection.disconnect()
                     }
-                    when (result?.state) {
-                        DownloadManager.STATUS_SUCCESSFUL -> {
-                            status = "Download finished. Verifying Qwen ${if (use4B) "4B" else "9B"}…"
-                            val verification = withContext(Dispatchers.IO) { verifySelectedModel(target, false, use4B) }
-                            modelReady = verification.first
-                            modelBytes = target.length()
-                            status = verification.second
-                            finished = true
-                        }
-                        DownloadManager.STATUS_FAILED -> {
-                            status = "Download failed (code ${result.reason}). Received ${formatBytes(result.downloaded)} of ${formatBytes(result.total)}."
-                            finished = true
-                        }
-                        DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED -> {
-                            modelBytes = result.downloaded
-                            val totalText = if (result.total > 0) formatBytes(result.total) else "unknown total"
-                            val percent = if (result.total > 0) " (${(result.downloaded * 100 / result.total).coerceIn(0, 100)}%)" else ""
-                            status = "Downloading Qwen ${if (use4B) "4B" else "9B"}… ${formatBytes(result.downloaded)} / $totalText$percent"
-                        }
-                        else -> status = "Waiting for Qwen download…"
-                    }
-                    if (!finished) delay(1000)
                 }
+                status = "Download finished. Verifying the complete model file…"
+                val verification = withContext(Dispatchers.IO) { verifySelectedModel(target, false, use4B) }
+                modelReady = verification.first
+                modelBytes = target.length()
+                status = verification.second
             } catch (e: Exception) {
+                partial.delete()
+                modelReady = false
+                modelBytes = target.length()
                 status = "Download error: ${e.message ?: "unknown error"}"
             } finally {
                 busy = false
@@ -320,12 +324,12 @@ private fun AstraScreen(activity: MainActivity) {
                         }
                     }
                     Text(
-                        "4B file: ${formatBytes(File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "models/Qwen3.5-4B-Q4_K_M.gguf").length())} stored",
+                        "4B file: ${formatBytes(File(activity.filesDir, "models/Qwen3.5-4B-Q4_K_M.gguf").length())} stored",
                         color = AstraMuted,
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
-                        "9B file: ${formatBytes(File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "models/Qwen3.5-9B-Q4_K_M.gguf").length())} stored",
+                        "9B file: ${formatBytes(File(activity.filesDir, "models/Qwen3.5-9B-Q4_K_M.gguf").length())} stored",
                         color = AstraMuted,
                         style = MaterialTheme.typography.bodySmall
                     )
