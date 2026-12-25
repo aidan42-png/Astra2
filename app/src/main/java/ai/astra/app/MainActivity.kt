@@ -82,6 +82,7 @@ private fun AstraScreen(activity: MainActivity) {
     var status by remember { mutableStateOf("Choose a local model to get started.") }
     var prompt by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("") }
+    var chatHistory by remember { mutableStateOf(listOf<Pair<String, String>>()) }
     var busy by remember { mutableStateOf(false) }
     var modelReady by remember { mutableStateOf(false) }
     var modelLoaded by remember { mutableStateOf(false) }
@@ -328,17 +329,18 @@ private fun AstraScreen(activity: MainActivity) {
                             busy = true
                             status = "Loading model…"
                             activity.lifecycleScope.launch(Dispatchers.IO) {
-                                val loadResult = runCatching { NativeLlama.load(modelFile.absolutePath) }
-                                    .getOrElse { "ASTRA_LOAD_ERROR: ${it.message ?: it.javaClass.simpleName}" }
-                                val gpuLoaded = loadResult == "OK_GPU"
-                                val cpuLoaded = loadResult == "OK_CPU"
+                                val loadResult = runCatching { AstraQwenServer.start(activity, modelFile.absolutePath) }
+                                    .getOrElse { "ASTRA_SERVER_ERROR: ${it.message ?: it.javaClass.simpleName}" }
+                                val gpuLoaded = loadResult == "OK_SERVER_GPU"
+                                val cpuLoaded = loadResult == "OK_SERVER_CPU"
                                 val ok = gpuLoaded || cpuLoaded
                                 withContext(Dispatchers.Main) {
                                     modelLoaded = ok
+                                    chatHistory = emptyList()
                                     status = when {
-                                        gpuLoaded -> "Model loaded with Adreno GPU acceleration. Ready to chat."
-                                        cpuLoaded -> "GPU acceleration unavailable; model loaded using CPU fallback."
-                                        else -> loadResult.removePrefix("ASTRA_LOAD_ERROR: ")
+                                        gpuLoaded -> "Qwen server is ready with GPU acceleration."
+                                        cpuLoaded -> "Qwen server is ready using CPU fallback."
+                                        else -> loadResult.removePrefix("ASTRA_SERVER_ERROR: ")
                                     }
                                     busy = false
                                 }
@@ -423,7 +425,8 @@ private fun AstraScreen(activity: MainActivity) {
                         enabled = !busy && prompt.isNotBlank() && (selectedOnlineAi == "On-device Qwen" && modelLoaded || selectedOnlineAi != "On-device Qwen" && !apiKeys[selectedOnlineAi].isNullOrBlank()),
                         onClick = {
                             busy = true
-                            val currentPrompt = prompt
+                            val currentPrompt = prompt.trim()
+                            prompt = ""
                             val chosenProvider = selectedOnlineAi
                             val chosenKey = apiKeys[chosenProvider].orEmpty()
                             status = if (chosenProvider == "On-device Qwen") "Running Qwen locally. The first reply may take several minutes…" else "Contacting $chosenProvider…"
@@ -431,16 +434,17 @@ private fun AstraScreen(activity: MainActivity) {
                             activity.lifecycleScope.launch(Dispatchers.IO) {
                                 val result = runCatching {
                                     if (chosenProvider == "On-device Qwen") {
-                                        val localPrompt = "Think carefully before answering. Keep private reasoning internal and provide a clear, concise final answer.\n\n$currentPrompt"
-                                        generateLocalWithTimeout(localPrompt) { partial ->
-                                            activity.runOnUiThread { answer = partial }
-                                        }
+                                        val requestHistory = chatHistory + ("user" to currentPrompt)
+                                        AstraQwenServer.chat(requestHistory)
                                     } else {
                                         OnlineAiClient.reply(chosenProvider, chosenKey, currentPrompt, reasoning)
                                     }
                                 }.getOrElse { "Astra error: " + (it.message ?: it.javaClass.simpleName) }
                                 withContext(Dispatchers.Main) {
                                     answer = result
+                                    if (chosenProvider == "On-device Qwen" && !result.startsWith("Astra error:")) {
+                                        chatHistory = (chatHistory + ("user" to currentPrompt) + ("assistant" to result)).takeLast(14)
+                                    }
                                     val failed = result.startsWith("Astra error:") || result.startsWith("Connection error:") || result.startsWith("Could not ") || result.startsWith("Load a model first.") || result.startsWith("That message is too long") || result.startsWith("Prompt evaluation failed")
                                     status = if (failed) "Could not get a reply from $chosenProvider. See the response panel for details." else "Reply received from $chosenProvider."
                                     busy = false
