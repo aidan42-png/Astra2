@@ -93,7 +93,7 @@ object AstraQwenServer {
             }
             val message = JSONObject(responseText).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
                 ?: throw IllegalStateException("Qwen server returned no chat message.")
-            val content = message.optString("content").ifBlank { message.optString("reasoning_content") }
+            val content = message.optString("content")
             val thinkEnd = content.lastIndexOf("</think>", ignoreCase = true)
             val visible = if (thinkEnd >= 0) content.substring(thinkEnd + "</think>".length).trim()
                 else if (content.contains("<think>", ignoreCase = true)) "" else content.trim()
