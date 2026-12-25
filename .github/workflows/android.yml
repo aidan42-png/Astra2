@@ -75,6 +75,9 @@ jobs:
           with zipfile.ZipFile(source, "r") as src, zipfile.ZipFile(destination, "w") as dst:
               dst.comment = src.comment
               for original in src.infolist():
+                  upper_name = original.filename.upper()
+                  if upper_name == "META-INF/MANIFEST.MF" or (upper_name.startswith("META-INF/") and upper_name.endswith((".SF", ".RSA", ".DSA", ".EC"))):
+                      continue
                   info = zipfile.ZipInfo(original.filename, original.date_time)
                   info.compress_type = original.compress_type
                   info.comment = original.comment
