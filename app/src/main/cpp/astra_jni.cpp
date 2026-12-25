@@ -50,8 +50,14 @@ Java_ai_astra_app_NativeLlama_load(JNIEnv* env, jobject, jstring path) {
 
     llama_backend_init();
     llama_model_params mp = llama_model_default_params();
-    mp.n_gpu_layers = 0;
+    // Prefer Adreno OpenCL offload. If GPU allocation fails, retry on CPU.
+    mp.n_gpu_layers = 99;
     model = llama_model_load_from_file(p, mp);
+    bool gpuOffload = model != nullptr;
+    if (!model) {
+        mp.n_gpu_layers = 0;
+        model = llama_model_load_from_file(p, mp);
+    }
     env->ReleaseStringUTFChars(path, p);
     if (!model) return toJavaString(env, "ASTRA_LOAD_ERROR: llama.cpp could not load this GGUF. Check model architecture, file integrity, and available RAM.");
 
@@ -60,15 +66,24 @@ Java_ai_astra_app_NativeLlama_load(JNIEnv* env, jobject, jstring path) {
     cp.n_batch = 512;
     cp.n_ubatch = 128;
     const unsigned int cores = std::thread::hardware_concurrency();
-    cp.n_threads = std::max(2, std::min(6, static_cast<int>(cores == 0 ? 4 : cores / 2)));
+    cp.n_threads = std::max(2, std::min(8, static_cast<int>(cores == 0 ? 6 : cores)));
     cp.n_threads_batch = cp.n_threads;
     ctx = llama_init_from_model(model, cp);
-    if (!ctx) {
+    if (!ctx && gpuOffload) {
+        // GPU weights may load while GPU compute buffers do not; retry on CPU.
         llama_model_free(model);
+        model = nullptr;
+        mp.n_gpu_layers = 0;
+        model = llama_model_load_from_file(p, mp);
+        if (model) ctx = llama_init_from_model(model, cp);
+        gpuOffload = false;
+    }
+    if (!ctx) {
+        if (model) llama_model_free(model);
         model = nullptr;
         return toJavaString(env, "ASTRA_LOAD_ERROR: Model weights loaded but inference context could not be created. Available RAM may be insufficient.");
     }
-    return toJavaString(env, "OK");
+    return toJavaString(env, gpuOffload ? "OK_GPU" : "OK_CPU");
 }
 
 extern "C" JNIEXPORT jstring JNICALL
