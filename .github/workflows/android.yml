@@ -34,6 +34,26 @@ jobs:
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.31.6"
+      - name: Build Android OpenCL runtime for Adreno GPU
+        run: |
+          set -euo pipefail
+          NDK="$ANDROID_HOME/ndk/27.2.12479018"
+          SYSROOT="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          git clone --depth 1 https://github.com/KhronosGroup/OpenCL-Headers.git opencl-headers
+          mkdir -p "$SYSROOT/usr/include"
+          cp -a opencl-headers/CL "$SYSROOT/usr/include/"
+          git clone --depth 1 https://github.com/KhronosGroup/OpenCL-ICD-Loader.git opencl-loader
+          cmake -S opencl-loader -B opencl-loader/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
+            -DOPENCL_ICD_LOADER_HEADERS_DIR="$SYSROOT/usr/include" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=24 \
+            -DANDROID_STL=c++_shared
+          cmake --build opencl-loader/build --parallel 2
+          mkdir -p "$SYSROOT/usr/lib/aarch64-linux-android" app/src/main/jniLibs/arm64-v8a
+          cp opencl-loader/build/libOpenCL.so "$SYSROOT/usr/lib/aarch64-linux-android/libOpenCL.so"
+          cp opencl-loader/build/libOpenCL.so app/src/main/jniLibs/arm64-v8a/libOpenCL.so
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.11.1
