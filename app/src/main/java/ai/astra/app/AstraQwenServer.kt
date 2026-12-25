@@ -41,7 +41,7 @@ object AstraQwenServer {
                     "--port", port.toString(), "--ctx-size", "3072",
                     "--parallel", "1", "--threads", threads,
                     "--n-gpu-layers", gpuLayers, "--no-ui",
-                    "--no-ui-mcp-proxy", "--no-warmup", "--reasoning"
+                    "--no-ui-mcp-proxy", "--no-warmup", "--reasoning", "on"
                 )
                 serverProcess = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log).start()
                 activeModel = modelPath
