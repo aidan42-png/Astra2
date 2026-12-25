@@ -137,6 +137,12 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
     // Keep the native cap aligned with the Kotlin request; Qwen reasoning can consume hundreds of tokens before its final answer.
     const int limit = std::max(0, std::min({static_cast<int>(maxTokens), 1024, static_cast<int>(contextSize) - n}));
     bool decodeFailed = false;
+
+    // The prompt batch is no longer needed after its first decode. Allocate one
+    // single-token batch once and reuse it for every generated token instead of
+    // freeing and reallocating native batch buffers on every iteration.
+    llama_batch_free(batch);
+    batch = llama_batch_init(1, 0, 1);
     for (int i = 0; i < limit; ++i) {
         llama_token token = llama_sampler_sample(sampler, ctx, -1);
         if (llama_vocab_is_eog(vocab, token)) break;
@@ -155,8 +161,6 @@ Java_ai_astra_app_NativeLlama_generate(JNIEnv* env, jobject, jstring prompt, jin
             }
         }
 
-        llama_batch_free(batch);
-        batch = llama_batch_init(1, 0, 1);
         batch.token[0] = token;
         batch.pos[0] = n + i;
         batch.n_seq_id[0] = 1;
