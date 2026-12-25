@@ -58,8 +58,10 @@ Java_ai_astra_app_NativeLlama_load(JNIEnv* env, jobject, jstring path) {
         mp.n_gpu_layers = 0;
         model = llama_model_load_from_file(p, mp);
     }
-    env->ReleaseStringUTFChars(path, p);
-    if (!model) return toJavaString(env, "ASTRA_LOAD_ERROR: llama.cpp could not load this GGUF. Check model architecture, file integrity, and available RAM.");
+    if (!model) {
+        env->ReleaseStringUTFChars(path, p);
+        return toJavaString(env, "ASTRA_LOAD_ERROR: llama.cpp could not load this GGUF. Check model architecture, file integrity, and available RAM.");
+    }
 
     llama_context_params cp = llama_context_default_params();
     cp.n_ctx = 2048;
@@ -78,6 +80,7 @@ Java_ai_astra_app_NativeLlama_load(JNIEnv* env, jobject, jstring path) {
         if (model) ctx = llama_init_from_model(model, cp);
         gpuOffload = false;
     }
+    env->ReleaseStringUTFChars(path, p);
     if (!ctx) {
         if (model) llama_model_free(model);
         model = nullptr;
