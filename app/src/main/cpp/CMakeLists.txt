@@ -42,11 +42,17 @@ set_target_properties(astra-qwen PROPERTIES
     SUFFIX ".so"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/astra-server-out"
 )
-set(ASTRA_QWEN_PACKAGED "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/arm64-v8a/libastra-qwen.so")
+set(ASTRA_JNI_LIBS "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/arm64-v8a")
+set(ASTRA_QWEN_PACKAGED "${ASTRA_JNI_LIBS}/libastra-qwen.so")
 add_custom_command(TARGET astra-qwen POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/arm64-v8a"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${ASTRA_JNI_LIBS}"
     COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:astra-qwen>" "${ASTRA_QWEN_PACKAGED}"
     COMMAND chmod 755 "${ASTRA_QWEN_PACKAGED}"
+    # AGP packages astra_jni's direct dependencies automatically, but it does not
+    # package these transitive dependencies of the executable server target.
+    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:llama-server-impl>" "${ASTRA_JNI_LIBS}/$<TARGET_FILE_NAME:llama-server-impl>"
+    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:llama-common>" "${ASTRA_JNI_LIBS}/$<TARGET_FILE_NAME:llama-common>"
+    COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:mtmd>" "${ASTRA_JNI_LIBS}/$<TARGET_FILE_NAME:mtmd>"
     VERBATIM
 )
 add_dependencies(astra_jni astra-qwen)
