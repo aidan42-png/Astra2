@@ -117,6 +117,78 @@ private fun AstraScreen(activity: MainActivity) {
         if (modelFile.exists()) status = verification.second
     }
 
+    fun downloadModel(use4B: Boolean) {
+        if (busy) return
+        smallerModel = use4B
+        obliterated = false
+        modelReady = false
+        modelLoaded = false
+        answer = ""
+        busy = true
+        val downloadName = if (use4B) "Qwen3.5-4B-Q4_K_M.gguf" else "Qwen3.5-9B-Q4_K_M.gguf"
+        val downloadUrl = if (use4B)
+            "https://huggingface.co/Canfield/Qwen3.5-4B-Q4_K_M-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf"
+        else
+            "https://huggingface.co/SoAIHQ/Qwen3.5-9B-GGUF/resolve/main/Qwen3.5-9B-Q4_K_M.gguf"
+        val target = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "models/$downloadName")
+        status = "Starting Qwen 3.5 ${if (use4B) "4B" else "9B"} download…"
+        target.parentFile?.mkdirs()
+        if (target.exists()) target.delete()
+        activity.lifecycleScope.launch {
+            try {
+                val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                val request = DownloadManager.Request(Uri.parse(downloadUrl))
+                    .setTitle("Astra Qwen 3.5 ${if (use4B) "4B" else "9B"}")
+                    .setDescription("Downloading $downloadName")
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                    .setAllowedOverMetered(true)
+                    .setAllowedOverRoaming(false)
+                    .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, "models/$downloadName")
+                val id = manager.enqueue(request)
+                var finished = false
+                while (!finished) {
+                    val result = withContext(Dispatchers.IO) {
+                        manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
+                            if (!cursor.moveToFirst()) null else {
+                                val state = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                                val downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                                val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                                val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                                DownloadProgress(state, downloaded, total, reason)
+                            }
+                        }
+                    }
+                    when (result?.state) {
+                        DownloadManager.STATUS_SUCCESSFUL -> {
+                            status = "Download finished. Verifying Qwen ${if (use4B) "4B" else "9B"}…"
+                            val verification = withContext(Dispatchers.IO) { verifySelectedModel(target, false, use4B) }
+                            modelReady = verification.first
+                            modelBytes = target.length()
+                            status = verification.second
+                            finished = true
+                        }
+                        DownloadManager.STATUS_FAILED -> {
+                            status = "Download failed (code ${result.reason}). Received ${formatBytes(result.downloaded)} of ${formatBytes(result.total)}."
+                            finished = true
+                        }
+                        DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED -> {
+                            modelBytes = result.downloaded
+                            val totalText = if (result.total > 0) formatBytes(result.total) else "unknown total"
+                            val percent = if (result.total > 0) " (${(result.downloaded * 100 / result.total).coerceIn(0, 100)}%)" else ""
+                            status = "Downloading Qwen ${if (use4B) "4B" else "9B"}… ${formatBytes(result.downloaded)} / $totalText$percent"
+                        }
+                        else -> status = "Waiting for Qwen download…"
+                    }
+                    if (!finished) delay(1000)
+                }
+            } catch (e: Exception) {
+                status = "Download error: ${e.message ?: "unknown error"}"
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     MaterialTheme(colorScheme = AstraColors) {
         Box(
             modifier = Modifier
@@ -222,80 +294,35 @@ private fun AstraScreen(activity: MainActivity) {
                         color = if (modelReady) AstraCyan else AstraMuted,
                         style = MaterialTheme.typography.bodySmall
                     )
-                    Button(
-                        onClick = {
-                            busy = true
-                            if (modelReady && isValidGguf(modelFile)) {
-                                modelBytes = modelFile.length()
-                                status = "Model already downloaded: ${formatBytes(modelBytes)}. Load it instead."
-                                busy = false
-                                return@Button
-                            }
-                            modelReady = false
-                            modelLoaded = false
-                            status = "Starting model download…"
-                            modelFile.parentFile?.mkdirs()
-                            if (modelFile.exists()) modelFile.delete()
-                            activity.lifecycleScope.launch {
-                                try {
-                                    val manager = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                                    val request = DownloadManager.Request(Uri.parse(url))
-                                        .setTitle("Astra Qwen model")
-                                        .setDescription("Downloading $filename (large file)")
-                                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                                        .setAllowedOverMetered(true)
-                                        .setAllowedOverRoaming(false)
-                                        .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, "models/$filename")
-                                    val id = manager.enqueue(request)
-                                    var finished = false
-                                    while (!finished) {
-                                        val result = withContext(Dispatchers.IO) {
-                                            manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
-                                                if (!cursor.moveToFirst()) null else {
-                                                    val state = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
-                                                    val downloaded = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
-                                                    val total = cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
-                                                    val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
-                                                    DownloadProgress(state, downloaded, total, reason)
-                                                }
-                                            }
-                                        }
-                                        when (result?.state) {
-                                            DownloadManager.STATUS_SUCCESSFUL -> {
-                                                status = "Download finished. Verifying model file…"
-                                                val verification = withContext(Dispatchers.IO) { verifySelectedModel(modelFile, obliterated, smallerModel) }
-                                                modelReady = verification.first
-                                                modelBytes = modelFile.length()
-                                                status = verification.second
-                                                finished = true
-                                            }
-                                            DownloadManager.STATUS_FAILED -> {
-                                                status = "Download failed (code ${result.reason}). Received ${formatBytes(result.downloaded)} of ${formatBytes(result.total)}."
-                                                finished = true
-                                            }
-                                            DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PENDING, DownloadManager.STATUS_PAUSED -> {
-                                                modelBytes = result.downloaded
-                                                val totalText = if (result.total > 0) formatBytes(result.total) else "unknown total"
-                                                val percent = if (result.total > 0) " (${(result.downloaded * 100 / result.total).coerceIn(0, 100)}%)" else ""
-                                                status = "Downloading model… ${formatBytes(result.downloaded)} / $totalText$percent"
-                                            }
-                                            else -> status = "Waiting for model download…"
-                                        }
-                                        if (!finished) delay(1000)
-                                    }
-                                } catch (e: Exception) {
-                                    status = "Download error: ${e.message ?: "unknown error"}"
-                                } finally {
-                                    busy = false
-                                }
-                            }
-                        },
-                        enabled = !busy,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(13.dp)
-                    ) {
-                        Text("Download selected model", modifier = Modifier.padding(vertical = 4.dp), fontWeight = FontWeight.Bold)
+                    Text("Each model has its own download file. Downloading one does not replace or delete the other.", color = AstraMuted, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            onClick = { downloadModel(true) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(13.dp)
+                        ) {
+                            Text("Download 4B", modifier = Modifier.padding(vertical = 4.dp), fontWeight = FontWeight.Bold)
+                        }
+                        Button(
+                            onClick = { downloadModel(false) },
+                            enabled = !busy,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(13.dp)
+                        ) {
+                            Text("Download 9B", modifier = Modifier.padding(vertical = 4.dp), fontWeight = FontWeight.Bold)
+                        }
                     }
+                    Text(
+                        "4B file: ${formatBytes(File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "models/Qwen3.5-4B-Q4_K_M.gguf").length())} stored",
+                        color = AstraMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        "9B file: ${formatBytes(File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "models/Qwen3.5-9B-Q4_K_M.gguf").length())} stored",
+                        color = AstraMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
                     OutlinedButton(
                         onClick = {
                             busy = true
