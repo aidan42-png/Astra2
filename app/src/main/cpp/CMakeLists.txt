@@ -46,6 +46,7 @@ set(ASTRA_QWEN_PACKAGED "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/arm64-v8a/libast
 add_custom_command(TARGET astra-qwen POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/arm64-v8a"
     COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:astra-qwen>" "${ASTRA_QWEN_PACKAGED}"
+    COMMAND chmod 755 "${ASTRA_QWEN_PACKAGED}"
     VERBATIM
 )
 add_dependencies(astra_jni astra-qwen)
