@@ -6,6 +6,7 @@ plugins {
 android {
  namespace = "ai.astra.app"
  compileSdk = 36
+ ndkVersion = "27.2.12479018"
  defaultConfig {
   applicationId = "ai.astra.app"
   minSdk = 28
