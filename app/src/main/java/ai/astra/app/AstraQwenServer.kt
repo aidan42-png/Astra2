@@ -68,9 +68,12 @@ object AstraQwenServer {
     fun chat(history: List<Pair<String, String>>): String {
         if (serverProcess?.isAlive != true || !isHealthy()) throw IllegalStateException("The Qwen server is no longer running. Load the model again.")
         val messages = JSONArray()
-        history.takeLast(14).forEach { (role, text) ->
+        val recent = history.takeLast(7).toMutableList()
+        if (recent.firstOrNull()?.first == "assistant") recent.removeAt(0)
+        recent.forEachIndexed { index, (role, text) ->
             if ((role == "user" || role == "assistant") && text.isNotBlank()) {
-                messages.put(JSONObject().put("role", role).put("content", text.take(3500)))
+                val limit = if (index == recent.lastIndex) 3000 else 720
+                messages.put(JSONObject().put("role", role).put("content", text.take(limit)))
             }
         }
         val body = JSONObject().put("model", "astra-qwen").put("messages", messages)
