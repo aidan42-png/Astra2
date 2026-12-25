@@ -43,7 +43,16 @@ object AstraQwenServer {
                     "--n-gpu-layers", gpuLayers, "--no-ui",
                     "--no-ui-mcp-proxy", "--no-warmup", "--reasoning", "on"
                 )
-                serverProcess = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log).start()
+                val builder = ProcessBuilder(command)
+                    .directory(context.filesDir)
+                    .redirectErrorStream(true)
+                    .redirectOutput(log)
+                val nativeDir = context.applicationInfo.nativeLibraryDir
+                val inheritedLibraryPath = builder.environment()["LD_LIBRARY_PATH"].orEmpty()
+                builder.environment()["LD_LIBRARY_PATH"] = listOf(nativeDir, inheritedLibraryPath).filter { it.isNotBlank() }.joinToString(":")
+                builder.environment()["HOME"] = context.filesDir.absolutePath
+                builder.environment()["TMPDIR"] = context.cacheDir.absolutePath
+                serverProcess = builder.start()
                 activeModel = modelPath
                 activeBackend = backend
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(240)
