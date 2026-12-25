@@ -303,10 +303,16 @@ private fun AstraScreen(activity: MainActivity) {
                             activity.lifecycleScope.launch(Dispatchers.IO) {
                                 val loadResult = runCatching { NativeLlama.load(modelFile.absolutePath) }
                                     .getOrElse { "ASTRA_LOAD_ERROR: ${it.message ?: it.javaClass.simpleName}" }
-                                val ok = loadResult == "OK"
+                                val gpuLoaded = loadResult == "OK_GPU"
+                                val cpuLoaded = loadResult == "OK_CPU"
+                                val ok = gpuLoaded || cpuLoaded
                                 withContext(Dispatchers.Main) {
                                     modelLoaded = ok
-                                    status = if (ok) "Model loaded. Ready to chat." else loadResult.removePrefix("ASTRA_LOAD_ERROR: ")
+                                    status = when {
+                                        gpuLoaded -> "Model loaded with Adreno GPU acceleration. Ready to chat."
+                                        cpuLoaded -> "GPU acceleration unavailable; model loaded using CPU fallback."
+                                        else -> loadResult.removePrefix("ASTRA_LOAD_ERROR: ")
+                                    }
                                     busy = false
                                 }
                             }
