@@ -6,12 +6,13 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.ServerSocket
 import java.util.concurrent.TimeUnit
 
 /** Morrow-style local inference using llama.cpp's isolated server process. */
 object AstraQwenServer {
-    private const val PORT = 18765
-    private const val BASE_URL = "http://127.0.0.1:$PORT"
+    @Volatile private var port = 0
+    private val baseUrl: String get() = "http://127.0.0.1:$port"
     @Volatile private var serverProcess: Process? = null
     @Volatile private var activeModel: String? = null
     @Volatile private var activeBackend = ""
@@ -33,13 +34,14 @@ object AstraQwenServer {
         for ((backend, gpuLayers) in listOf("gpu" to "99", "cpu" to "0")) {
             stopLocked()
             try {
+                port = ServerSocket(0).use { it.localPort }
                 val command = listOf(
                     executable.absolutePath, "--model", model.absolutePath,
                     "--alias", "astra-qwen", "--host", "127.0.0.1",
-                    "--port", PORT.toString(), "--ctx-size", "3072",
+                    "--port", port.toString(), "--ctx-size", "3072",
                     "--parallel", "1", "--threads", threads,
                     "--n-gpu-layers", gpuLayers, "--no-ui",
-                    "--no-ui-mcp-proxy", "--no-warmup"
+                    "--no-ui-mcp-proxy", "--no-warmup", "--reasoning"
                 )
                 serverProcess = ProcessBuilder(command).redirectErrorStream(true).redirectOutput(log).start()
                 activeModel = modelPath
@@ -73,7 +75,7 @@ object AstraQwenServer {
         }
         val body = JSONObject().put("model", "astra-qwen").put("messages", messages)
             .put("max_tokens", 1024).put("temperature", 0.7).put("stream", false)
-        val connection = (URL("$BASE_URL/v1/chat/completions").openConnection() as HttpURLConnection).apply {
+        val connection = (URL("$baseUrl/v1/chat/completions").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
             readTimeout = 600_000
@@ -106,6 +108,7 @@ object AstraQwenServer {
         serverProcess = null
         activeModel = null
         activeBackend = ""
+        port = 0
         if (old != null) {
             old.destroy()
             if (!old.waitFor(2, TimeUnit.SECONDS)) old.destroyForcibly()
@@ -113,7 +116,7 @@ object AstraQwenServer {
     }
 
     private fun isHealthy(): Boolean = try {
-        val c = (URL("$BASE_URL/health").openConnection() as HttpURLConnection).apply {
+        val c = (URL("$baseUrl/health").openConnection() as HttpURLConnection).apply {
             connectTimeout = 700
             readTimeout = 700
         }
